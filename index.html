@@ -3062,6 +3062,7 @@ async function renderPlanningAdmin(view){
             <option value="">— choisir —</option>
             ${options}
           </select>
+          ${p && p.verrouille ? `<button class="ghost" data-role="deverrouiller" data-semaine="${escapeHTML(s.id)}" title="Choix fait à la main, gardé par la génération. Toucher pour laisser la génération le recalculer.">🔒 Choix manuel</button>` : ''}
           <button class="ghost" data-role="publier" data-semaine="${escapeHTML(s.id)}">Publier</button>
         </div>
       </div>`;
@@ -3071,7 +3072,7 @@ async function renderPlanningAdmin(view){
     <div class="card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
       <div>
         <h3 style="margin-bottom:2px;">Générer une proposition</h3>
-        <div class="week-sub">Répartit équitablement toutes les semaines non publiées (une proposition déjà faite ou choisie à la main est recalculée), selon les disponibilités déclarées et en évitant si possible deux semaines consécutives pour la même personne. Cela reste une proposition à vérifier avant publication.</div>
+        <div class="week-sub">Répartit les semaines non publiées selon les disponibilités déclarées : priorité à l'agent qui compte le moins de jours d'astreinte sur les 12 derniers mois (remplacements d'un jour inclus), la priorité déclarée valant 7 jours de plus ou de moins, en évitant si possible deux semaines consécutives. Les propositions automatiques sont recalculées ; les choix faits à la main (🔒) sont gardés. Cela reste une proposition à vérifier avant publication.</div>
       </div>
       <button class="primary" id="btn-generer">Générer une proposition</button>
     </div>
@@ -3098,7 +3099,7 @@ async function renderPlanningAdmin(view){
   document.getElementById('btn-generer').addEventListener('click', async (e) => {
     // La génération recalcule TOUTES les semaines non publiées : on prévient
     // avant de remplacer une proposition existante ou un choix fait à la main.
-    const dejaProposees = semainesToutes.filter(s => s.statut !== 'publiee' && planByWeek[s.id]).length;
+    const dejaProposees = semainesToutes.filter(s => s.statut !== 'publiee' && s.date_fin >= today && planByWeek[s.id] && !planByWeek[s.id].verrouille).length;
     if (dejaProposees > 0 && !await confirmer(
       dejaProposees + ' ' + accord(dejaProposees, 'semaine(s) non publiée(s)') + (dejaProposees > 1 ? ' ont' : ' a') + ' déjà un agent proposé.\n\n' +
       'La génération va recalculer ' + (dejaProposees > 1 ? 'ces propositions' : 'cette proposition') + ', y compris un choix fait à la main. Les semaines publiées ne changent pas.\n\nContinuer ?'
@@ -3109,7 +3110,9 @@ async function renderPlanningAdmin(view){
       const { data, error } = await sb.rpc('generer_proposition_planning');
       if (error) { showToast('Erreur : ' + error.message, 'error'); return; }
       if (data.sans_candidat > 0) showToast(data.sans_candidat + ' ' + accord(data.sans_candidat, 'semaine(s)') + ' sans aucun agent disponible.', 'error');
-      if (data.crees > 0) showToast(data.crees + ' ' + accord(data.crees, 'semaine(s) générée(s)') + '. Vérifiez puis publiez.', 'success');
+      const gardees = data.gardees ? ' ' + data.gardees + ' ' + accord(data.gardees, 'choix manuel(s) gardé(s)') + '.' : '';
+      if (data.crees > 0) showToast(data.crees + ' ' + accord(data.crees, 'semaine(s) générée(s)') + '.' + gardees + ' Vérifiez puis publiez.', 'success');
+      else if (data.gardees > 0 && data.sans_candidat === 0) showToast('Rien à recalculer :' + gardees, 'success');
       else if (data.sans_candidat === 0) showToast('Aucune semaine à générer.', 'success');
       renderView();
     });
@@ -3118,10 +3121,24 @@ async function renderPlanningAdmin(view){
   view.querySelectorAll('[data-role=assign]').forEach(sel => {
     sel.addEventListener('change', async () => {
       if (!sel.value) return;
-      const { error } = await sb.from('planning').upsert({ semaine_id: sel.dataset.semaine, agent_id: sel.value }, { onConflict:'semaine_id' });
+      // Un choix fait à la main est verrouillé : la génération ne le remplacera pas.
+      const { error } = await sb.from('planning').upsert({ semaine_id: sel.dataset.semaine, agent_id: sel.value, verrouille: true }, { onConflict:'semaine_id' });
       if (error) { showToast('Erreur : ' + error.message, 'error'); return; }
-      planByWeek[sel.dataset.semaine] = { ...(planByWeek[sel.dataset.semaine] || {}), semaine_id: sel.dataset.semaine, agent_id: sel.value };
-      showToast('Affectation mise à jour.', 'success');
+      planByWeek[sel.dataset.semaine] = { ...(planByWeek[sel.dataset.semaine] || {}), semaine_id: sel.dataset.semaine, agent_id: sel.value, verrouille: true };
+      showToast('Affectation mise à jour — choix gardé lors des prochaines générations.', 'success');
+      renderView();
+    });
+  });
+
+  view.querySelectorAll('[data-role=deverrouiller]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      if (!await confirmer('Laisser la génération recalculer cette semaine ?\n\nL\'agent choisi reste affiché tant que vous ne relancez pas « Générer une proposition ».')) return;
+      const semaineId = btn.dataset.semaine;
+      const { error } = await sb.from('planning').update({ verrouille: false }).eq('semaine_id', semaineId);
+      if (error) { showToast('Erreur : ' + error.message, 'error'); return; }
+      if (planByWeek[semaineId]) planByWeek[semaineId].verrouille = false;
+      showToast('Choix déverrouillé.', 'success');
+      renderView();
     });
   });
 
