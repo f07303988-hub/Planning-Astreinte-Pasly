@@ -158,11 +158,19 @@ Deno.serve(async (req) => {
     if (!demandees.length || demandees.length > 60) return reponse({ erreur: 'Requête invalide.' }, 400);
     const { data: trouvees } = await sb.from('semaines').select('*').in('id', demandees).order('date_debut');
     if (!trouvees?.length) return reponse({ erreur: 'Semaine introuvable.' }, 404);
-    // Plusieurs semaines demandées : celles qui ne sont plus ouvertes sont simplement ignorées.
-    const ouvertes = trouvees.filter(s => s.statut === 'ouverte');
-    if (!ouvertes.length) return reponse({ erreur: plusieurs
-      ? 'Aucune de ces semaines n\'est ouverte aux disponibilités.'
-      : 'Cette semaine n\'est plus ouverte aux disponibilités.' }, 409);
+    // Plusieurs semaines demandées : celles qui ne sont plus ouvertes, ou dont
+    // la date limite est dépassée (les agents ne peuvent plus y répondre :
+    // l'onglet « Mes disponibilités » ne les affiche plus), sont ignorées.
+    const aujourdhui = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' }); // AAAA-MM-JJ
+    const ouvertes = trouvees.filter(s => s.statut === 'ouverte' && s.date_limite_dispo >= aujourdhui);
+    if (!ouvertes.length) {
+      const expirees = trouvees.some(s => s.statut === 'ouverte');
+      return reponse({ erreur: expirees
+        ? (plusieurs ? 'La date limite de réponse est dépassée pour ces semaines : il n\'y a plus personne à relancer.'
+                     : 'La date limite de réponse est dépassée : il n\'y a plus personne à relancer pour cette semaine.')
+        : (plusieurs ? 'Aucune de ces semaines n\'est ouverte aux disponibilités.'
+                     : 'Cette semaine n\'est plus ouverte aux disponibilités.') }, 409);
+    }
     const [{ data: agents }, { data: dispos }] = await Promise.all([
       sb.from('agents').select('id, nom, email, role, actif, eligible_astreinte, categorie'),
       sb.from('disponibilites').select('semaine_id, agent_id').in('semaine_id', ouvertes.map(s => s.id))
