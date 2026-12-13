@@ -3460,7 +3460,7 @@ async function renderSemainesAdmin(view){
     </div>
     <div class="card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
       <h3 style="margin:0;">Semaines</h3>
-      ${(semainesToutes||[]).some(s => s.statut === 'ouverte') ? `<button class="ghost" id="btn-relancer-tout">Relancer pour toutes les semaines ouvertes</button>` : ''}
+      ${(semainesToutes||[]).some(s => s.statut === 'ouverte' && s.date_limite_dispo >= today) ? `<button class="ghost" id="btn-relancer-tout">Relancer pour toutes les semaines ouvertes</button>` : ''}
     </div>
     ${filtreActif ? `<div class="card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
       <div class="week-sub">Filtré : semaines à venir non publiées uniquement (${semainesAffichees.length})</div>
@@ -3481,17 +3481,17 @@ async function renderSemainesAdmin(view){
     // publiée, le planning est déjà tranché, la date limite n'apporte
     // plus rien et ne fait que brouiller la lecture.
     const joursRestants = Math.ceil((new Date(s.date_limite_dispo + 'T00:00:00') - new Date(today + 'T00:00:00')) / 86400000);
-    const urgence = joursRestants < 0 ? '' : (joursRestants <= 7 ? 'urgent' : (joursRestants <= 14 ? 'soon' : ''));
+    const urgence = joursRestants < 0 ? 'urgent' : (joursRestants <= 7 ? 'urgent' : (joursRestants <= 14 ? 'soon' : ''));
     return `
       <details class="week-accordion">
         <summary>
           <div>
             <div class="week-label">${escapeHTML(weekLabel(s))} <span class="pill ${s.statut==='publiee'?'publiee':'partiel'}">${escapeHTML(statutSemaineLabel(s.statut))}</span></div>
-            ${s.statut === 'ouverte' ? `<div class="week-sub ${urgence}">Limite dispo : ${escapeHTML(formatDateFR(s.date_limite_dispo))}</div>` : ''}
+            ${s.statut === 'ouverte' ? `<div class="week-sub ${urgence}">Limite dispo : ${escapeHTML(formatDateFR(s.date_limite_dispo))}${joursRestants < 0 ? ' — dépassée, à publier' : ''}</div>` : ''}
           </div>
         </summary>
         <div class="week-accordion-actions">
-          ${s.statut === 'ouverte' ? `<button class="ghost" data-role="relancer" data-id="${escapeHTML(s.id)}">Relancer les non-répondants</button>` : ''}
+          ${s.statut === 'ouverte' && joursRestants >= 0 ? `<button class="ghost" data-role="relancer" data-id="${escapeHTML(s.id)}">Relancer les non-répondants</button>` : ''}
           <button class="ghost" data-role="suppr" data-id="${escapeHTML(s.id)}">Supprimer</button>
         </div>
       </details>`;
@@ -3637,7 +3637,9 @@ async function renderSemainesAdmin(view){
 
   const btnRelancerTout = document.getElementById('btn-relancer-tout');
   if (btnRelancerTout) btnRelancerTout.addEventListener('click', async (e) => {
-    const semainesOuvertes = (semainesToutes||[]).filter(s => s.statut === 'ouverte');
+    // Seules les semaines encore dans les délais : au-delà de la date limite,
+    // les agents ne peuvent plus déclarer leur disponibilité.
+    const semainesOuvertes = (semainesToutes||[]).filter(s => s.statut === 'ouverte' && s.date_limite_dispo >= today);
     await withLoading(e.currentTarget, 'Envoi…', async () => {
       afficherResultatRelance([await relancerSemaines(semainesOuvertes)]);
     });
