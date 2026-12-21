@@ -9,7 +9,7 @@
 //     jointe à part dans l'email, pour pouvoir recréer la base sur un projet neuf.
 //
 // Deux usages :
-//   - tâche programmée (clé service_role), le 1er de chaque mois :
+//   - tâche programmée (clé service_role), chaque lundi matin :
 //     envoi des deux fichiers par email (Brevo) à DESTINATAIRE ;
 //   - bouton de l'onglet Agents (administrateur connecté) :
 //     renvoie le fichier demandé ({ format: 'xlsx' | 'json' }) pour téléchargement.
@@ -167,13 +167,13 @@ Deno.serve(async (req) => {
     body: JSON.stringify({
       sender: { name: 'Commune de Pasly — Astreintes', email: SENDER_EMAIL },
       to: [{ email: DESTINATAIRE }],
-      subject: `Sauvegarde mensuelle — Planning Astreinte (${jour})`,
+      subject: `Sauvegarde hebdomadaire — Planning Astreinte (${jour})`,
       textContent: `Sauvegarde automatique du ${horodatage}.\n\n${resume}\n\n` +
         `Le fichier Excel est lisible directement ; le fichier « -json.txt » (format JSON) sert à une restauration exacte.\n` +
         (structure
           ? `Le fichier « structure-base » (script SQL) permet de recréer la base vide sur un nouveau projet avant d'y recharger les données.\n`
           : `ATTENTION : la structure de la base n'a pas pu être jointe cette fois-ci.\n`) +
-        `Ces fichiers contiennent des données personnelles : conservez-les en lieu sûr.`,
+        `Ces fichiers contiennent des données personnelles : conservez-les en lieu sûr et supprimez les plus anciens.`,
       attachment: [
         { name: nomXlsx, content: enBase64(xlsx) },
         // Brevo refuse l'extension .json : même contenu, en .txt.
