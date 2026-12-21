@@ -10,6 +10,9 @@
 //                                            à la même minute finissent dans les indésirables) ;
 //                                            crée aussi une notification (cloche + alerte téléphone),
 //                                            une seule par personne en 15 minutes
+//   { action: 'relance', semaine_id, partage: true } → semaine ouverte au partage : écrit aussi à ceux
+//                                            qui ont répondu « non » pour la semaine entière, sauf absence
+//                                            déclarée couvrant toute la semaine
 //   { action: 'evenement',   evenement_id } → participants désignés (admin ou gestion événements)
 //   { action: 'essai',       semaine_id }  → email de disponibilité avec ses boutons, envoyé aux seuls
 //                                            administrateurs (service_role uniquement), pour vérifier
@@ -78,10 +81,11 @@ function echapper(s: string): string {
 const lienDispos = (semaineId: string) => `${APP_URL}?onglet=dispos&semaine=${encodeURIComponent(semaineId)}`;
 
 // ---------- Réponse directe depuis l'email ----------
-// Une semaine à déclarer : deux boutons, « Disponible » et « Indisponible ».
+// Une semaine à déclarer : « Disponible », « Indisponible » et, si la semaine
+// est ouverte au partage, « Certains jours ».
 // Plusieurs semaines : un seul bouton, vers la page reponse.html qui les
 // affiche toutes et les enregistre en une fois, sans se connecter.
-type SemaineAFaire = { libelle: string; jeton: string };
+type SemaineAFaire = { libelle: string; jeton: string; partage?: boolean };
 const lienReponse = (jeton: string, r = '') => `${APP_URL}reponse.html#j=${jeton}${r ? '&r=' + r : ''}`;
 
 // Codes secrets, un par personne et par semaine (créés s'ils n'existent pas).
@@ -103,13 +107,14 @@ function blocReponseHtml(semaines: SemaineAFaire[]): string {
   if (!semaines.length) return '';
   const j = semaines[semaines.length - 1].jeton;       // le lien reste valable jusqu'à la dernière semaine
   if (semaines.length === 1) {
-    return '<p>' + b(lienReponse(j, 'oui'), 'Disponible', '#1B2A41', '#FFFFFF') + b(lienReponse(j, 'non'), 'Indisponible', '#FFFFFF', '#1B2A41') + '</p>';
+    return '<p>' + b(lienReponse(j, 'oui'), semaines[0].partage ? 'Toute la semaine' : 'Disponible', '#1B2A41', '#FFFFFF') +
+      (semaines[0].partage ? b(lienReponse(j, 'jours'), 'Certains jours', '#1B2A41', '#FFFFFF') : '') + b(lienReponse(j, 'non'), 'Indisponible', '#FFFFFF', '#1B2A41') + '</p>';
   }
   return `<ul>${semaines.map(s => `<li>${echapper(s.libelle)}</li>`).join('')}</ul>` +
     '<p>' + b(lienReponse(j), `Répondre pour les ${semaines.length} semaines`, '#1B2A41', '#FFFFFF') + '</p>';
 }
 const blocReponseTexte = (semaines: SemaineAFaire[]) => !semaines.length ? '' : semaines.length === 1
-  ? `\nDisponible : ${lienReponse(semaines[0].jeton, 'oui')}\nIndisponible : ${lienReponse(semaines[0].jeton, 'non')}\n`
+  ? `\nDisponible : ${lienReponse(semaines[0].jeton, 'oui')}${semaines[0].partage ? '\nCertains jours : ' + lienReponse(semaines[0].jeton, 'jours') : ''}\nIndisponible : ${lienReponse(semaines[0].jeton, 'non')}\n`
   : semaines.map(s => `- ${s.libelle}\n`).join('') + `\nRépondre pour toutes ces semaines : ${lienReponse(semaines[semaines.length - 1].jeton)}\n`;
 
 // `liste` : lignes affichées en liste à puces sous le texte (relance groupée).
@@ -189,7 +194,7 @@ Deno.serve(async (req) => {
   const estAdmin = estServeur || appelant?.role === 'admin';
   const gereEvenements = estAdmin || !!appelant?.peut_gerer_evenements;
 
-  let corps: { action?: string; semaine_id?: string; semaine_ids?: string[]; evenement_id?: string; test?: boolean };
+  let corps: { action?: string; semaine_id?: string; semaine_ids?: string[]; evenement_id?: string; partage?: boolean; test?: boolean };
   try { corps = await req.json(); } catch { return reponse({ erreur: 'Requête invalide.' }, 400); }
   const test = estServeur && corps.test === true;
   if (!test && (!BREVO_API_KEY || !SENDER_EMAIL)) return reponse({ erreur: 'Envoi d\'emails non configuré sur le serveur.' }, 500);
@@ -250,9 +255,13 @@ Deno.serve(async (req) => {
     }
     const [{ data: agents }, { data: dispos }] = await Promise.all([
       sb.from('agents').select('id, nom, email, role, actif, eligible_astreinte, categorie'),
-      sb.from('disponibilites').select('semaine_id, agent_id').in('semaine_id', ouvertes.map(s => s.id))
+      sb.from('disponibilites').select('semaine_id, agent_id, niveau').in('semaine_id', ouvertes.map(s => s.id))
     ]);
-    const aRepondu = new Set((dispos ?? []).map(d => d.semaine_id + '|' + d.agent_id));
+    const partage = corps.partage === true && !plusieurs && ouvertes[0].partage_possible === true;
+    const { data: absences } = partage ? await sb.from('indisponibilites_periodes').select('agent_id')
+      .eq('disponible_astreinte', false).lte('date_debut', ouvertes[0].date_debut).gte('date_fin', ouvertes[0].date_fin) : { data: [] };
+    const absents = new Set((absences ?? []).map(a => a.agent_id));
+    const aRepondu = new Set((dispos ?? []).filter(d => !partage || d.niveau !== 'non' || absents.has(d.agent_id)).map(d => d.semaine_id + '|' + d.agent_id));
     relance = new Map();
     boutons = relance;
     cibles = ouvertes.map(s => s.id);
@@ -263,8 +272,9 @@ Deno.serve(async (req) => {
       relance.set(a.id, aFaire);
       if (aFaire.length === 1) {
         const s = aFaire[0];
-        messages.push({ agentId: a.id, email: a.email, nom: a.nom, sujet: 'Rappel — Déclarez votre disponibilité', lien: lienDispos(s.id),
-          texte: `Merci de déclarer votre disponibilité pour la semaine du ${dateLongue(s.date_debut)} au ${dateLongue(s.date_fin)}, ${echeance(s.date_limite_dispo, dateLongue)}.` });
+        messages.push({ agentId: a.id, email: a.email, nom: a.nom, sujet: partage ? 'Astreinte à partager — quels jours pouvez-vous prendre ?' : 'Rappel — Déclarez votre disponibilité', lien: lienDispos(s.id),
+          texte: partage ? `La semaine du ${dateLongue(s.date_debut)} au ${dateLongue(s.date_fin)} peut être partagée entre plusieurs élus. Pouvez-vous en prendre un ou plusieurs jours ? Merci de répondre ${echeance(s.date_limite_dispo, dateLongue)}, même si vous aviez déjà refusé la semaine entière.`
+            : `Merci de déclarer votre disponibilité pour la semaine du ${dateLongue(s.date_debut)} au ${dateLongue(s.date_fin)}, ${echeance(s.date_limite_dispo, dateLongue)}.` });
       } else {
         // Un seul email, toutes les semaines restant à déclarer.
         messages.push({ agentId: a.id, email: a.email, nom: a.nom, sujet: 'Rappel — Déclarez vos disponibilités', lien: lienDispos(aFaire[0].id),
@@ -349,7 +359,7 @@ Deno.serve(async (req) => {
     for (const m of messages) {
       const liens = (boutons.get(m.agentId ?? '') ?? []).map(s => ({ s, j: codes.get(s.id + '|' + m.agentId) }));
       if (liens.length && liens.every(x => x.j)) m.aFaire = liens.map(({ s, j }) => ({
-        libelle: `Du ${dateLongue(s.date_debut)} au ${dateLongue(s.date_fin)}, ${echeance(s.date_limite_dispo, dateLongue)}`, jeton: j!
+        libelle: `Du ${dateLongue(s.date_debut)} au ${dateLongue(s.date_fin)}, ${echeance(s.date_limite_dispo, dateLongue)}`, jeton: j!, partage: s.partage_possible === true
       }));
     }
   }

@@ -1513,6 +1513,27 @@ function repartitionSemaine(s, titulaireId, remplacements){
   return suites;
 }
 const jourCourtFR = iso => new Date(iso + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
+function joursSemaine(s){
+  const l = [];
+  for (const d = new Date(s.date_debut + 'T12:00:00'); toISODate(d) <= s.date_fin; d.setDate(d.getDate() + 1)) l.push(toISODate(d));
+  return l;
+}
+// Un élu est-il libre ce jour-là, d'après sa réponse ? true, false, ou null sans réponse.
+const libreCeJour = (dispo, iso) => !dispo ? null : dispo.niveau === 'partiel' ? (dispo.jours || []).includes(iso) : dispo.niveau !== 'non';
+// Proposition de partage : à chaque changement, l'élu libre le plus longtemps
+// d'affilée ; à égalité, celui qui a fait le moins de jours. Jour sans personne : vide.
+function proposerPartage(jours, dispos, charge){
+  const res = {}; let i = 0;
+  while (i < jours.length) {
+    const duree = d => { let k = i; while (k < jours.length && libreCeJour(d, jours[k])) k++; return k - i; };
+    const best = dispos.map(d => ({ id: d.agent_id, n: duree(d) })).filter(x => x.n > 0)
+      .sort((a, b) => b.n - a.n || (charge[a.id] || 0) - (charge[b.id] || 0))[0];
+    if (!best) { i++; continue; }
+    for (let k = 0; k < best.n; k++) res[jours[i + k]] = best.id;
+    i += best.n;
+  }
+  return res;
+}
 const suiteLabel = x => x.debut === x.fin ? jourCourtFR(x.debut) : jourCourtFR(x.debut) + ' → ' + jourCourtFR(x.fin);
 function repartitionHTML(s, titulaireId, remplacements, agentById, avecTelephone){
   if (!(remplacements||[]).length) return '';
@@ -1917,8 +1938,8 @@ async function ouvrirQuiEstDisponible(){
 
     const lignes = eligiblesLocaux.map(a => {
       const d = dispoParAgent[a.id];
-      const statut = !d ? 'sans' : (d.niveau === 'oui' ? 'oui' : 'non');
-      return { agent: a, statut, priorite: d ? d.priorite : null };
+      const statut = !d ? 'sans' : (d.niveau === 'non' ? 'non' : 'oui');
+      return { agent: a, statut, jours: d && d.niveau === 'partiel' ? d.jours || [] : null, priorite: d ? d.priorite : null };
     }).sort((x,y) => {
       const ordre = { oui: 0, sans: 1, non: 2 };
       return (ordre[x.statut] - ordre[y.statut]) || x.agent.nom.localeCompare(y.agent.nom);
@@ -1928,8 +1949,8 @@ async function ouvrirQuiEstDisponible(){
       const filtrees = filtreActuel === 'tous' ? lignes : lignes.filter(l => l.statut === filtreActuel);
       zone.innerHTML = filtrees.length === 0 ? '<div class="empty">Aucun agent dans cette catégorie.</div>' :
         filtrees.map(l => {
-          const icone = l.statut === 'oui' ? '🟢' : (l.statut === 'non' ? '🔴' : '⚪');
-          const statutLabel = l.statut === 'oui' ? 'Disponible' : (l.statut === 'non' ? 'Indisponible' : 'N\'a pas répondu');
+          const icone = l.jours ? '🟡' : l.statut === 'oui' ? '🟢' : (l.statut === 'non' ? '🔴' : '⚪');
+          const statutLabel = l.jours ? 'Certains jours : ' + l.jours.map(jourCourtFR).join(', ') : l.statut === 'oui' ? 'Disponible' : (l.statut === 'non' ? 'Indisponible' : 'N\'a pas répondu');
           const prioriteLabel = l.priorite === 1 ? 'Priorité haute' : (l.priorite === 3 ? 'Priorité basse' : (l.priorite ? 'Priorité normale' : ''));
           const nb = comptesAstreintes[l.agent.id] || 0;
           const telHref = l.agent.telephone ? l.agent.telephone.replace(/[^\d+]/g,'') : '';
@@ -2693,8 +2714,9 @@ async function renderDispos(view){
       ? '<div class="card"><div class="empty">Aucune semaine ouverte à la déclaration pour le moment.</div></div>'
       : `<div class="card"><h3>Vos disponibilités</h3>` + semaines.map(s => {
           const d = mesDispos ? dispoMap[s.id] : null;
-          // Compatibilité : une éventuelle ancienne valeur 'partiel' est traitée comme 'oui'.
-          const niveau = d ? (d.niveau === 'partiel' ? 'oui' : d.niveau) : '';
+          const niveau = d ? d.niveau : '';
+          const joursCoches = d && d.niveau === 'partiel' ? d.jours || [] : [];
+          const avecJours = s.partage_possible === true || niveau === 'partiel';
           const priorite = d ? d.priorite : 2;
           return `
           <div class="week-row" data-semaine="${escapeHTML(s.id)}">
@@ -2706,8 +2728,11 @@ async function renderDispos(view){
               <select data-role="niveau">
                 ${niveau ? '' : '<option value="" selected>— À déclarer —</option>'}
                 <option value="non" ${niveau==='non'?'selected':''}>Indisponible</option>
-                <option value="oui" ${niveau==='oui'?'selected':''}>Disponible cette semaine</option>
+                <option value="oui" ${niveau==='oui'?'selected':''}>${avecJours ? 'Disponible toute la semaine' : 'Disponible cette semaine'}</option>
+                ${avecJours ? `<option value="partiel" ${niveau==='partiel'?'selected':''}>Certains jours</option>` : ''}
               </select>
+              ${avecJours ? `<div data-role="jours" class="${niveau==='partiel' ? '' : 'hidden'}" style="display:grid;grid-template-columns:1fr 1fr;gap:4px 14px;width:100%;">${joursSemaine(s).filter(j => j >= today).map(j =>
+                `<label style="display:flex;align-items:center;gap:8px;min-height:40px;margin:0;"><input type="checkbox" value="${j}" style="width:20px;height:20px;margin:0;" ${joursCoches.includes(j) ? 'checked' : ''}>${escapeHTML(jourCourtFR(j))}</label>`).join('')}</div>` : ''}
               <select data-role="priorite">
                 <option value="1" ${priorite==1?'selected':''}>Priorité haute (je préfère cette semaine)</option>
                 <option value="2" ${priorite==2?'selected':''}>Priorité normale</option>
@@ -2739,16 +2764,21 @@ async function renderDispos(view){
 
   view.querySelectorAll('.week-row[data-semaine]').forEach(row => {
     const semaineId = row.dataset.semaine;
+    const zoneJours = row.querySelector('[data-role=jours]');
+    if (zoneJours) row.querySelector('[data-role=niveau]').addEventListener('change', e => zoneJours.style.display = e.target.value === 'partiel' ? 'grid' : 'none');
+    if (zoneJours && zoneJours.classList.contains('hidden')) { zoneJours.classList.remove('hidden'); zoneJours.style.display = 'none'; }
     row.querySelector('[data-role=save]').addEventListener('click', async (e) => {
       const niveau = row.querySelector('[data-role=niveau]').value;
       const priorite = parseInt(row.querySelector('[data-role=priorite]').value, 10);
       if (!niveau) { showToast('Choisissez disponible ou indisponible.', 'error'); return; }
+      const joursChoisis = niveau === 'partiel' ? [...zoneJours.querySelectorAll('input:checked')].map(c => c.value) : [];
+      if (niveau === 'partiel' && !joursChoisis.length) { showToast('Cochez au moins un jour.', 'error'); return; }
       await withLoading(e.currentTarget, 'Enregistrement…', async () => {
         const payload = {
           semaine_id: semaineId,
           agent_id: state.agent.id,
           niveau,
-          jours: [],
+          jours: joursChoisis,
           priorite
         };
         const { error } = await sb.from('disponibilites').upsert(payload, { onConflict: 'semaine_id,agent_id' });
@@ -3165,7 +3195,7 @@ async function renderPlanningAdmin(view){
   function ligneSemaine(s){
     const p = planByWeek[s.id];
     const agentAssigne = p ? agentByIdTous[p.agent_id] : null;
-    const candidats = (dispoBySemaine[s.id]||[]).filter(d => d.niveau !== 'non' && agentById[d.agent_id] && agentById[d.agent_id].eligible_astreinte !== false && agentById[d.agent_id].role !== 'lecteur');
+    const candidats = (dispoBySemaine[s.id]||[]).filter(d => d.niveau === 'oui' && agentById[d.agent_id] && agentById[d.agent_id].eligible_astreinte !== false && agentById[d.agent_id].role !== 'lecteur');
     const disponibleIds = new Set(candidats.map(d => d.agent_id));
     const autresEligibles = eligibles.filter(a => !disponibleIds.has(a.id));
     const optionsDispo = candidats.map(d => {
@@ -3179,8 +3209,12 @@ async function renderPlanningAdmin(view){
     const options = (optionsDispo ? `<optgroup label="Disponibles">${optionsDispo}</optgroup>` : '') +
       (optionsAutres ? `<optgroup label="Autres agents éligibles">${optionsAutres}</optgroup>` : '');
     const proche = s.date_debut <= seuilProche && s.date_debut >= today;
+    // Réponses « certains jours » : utiles seulement pour partager la semaine.
+    const enPartie = (dispoBySemaine[s.id]||[]).filter(d => d.niveau === 'partiel' && agentById[d.agent_id]);
+    const enPartieHTML = enPartie.length ? `<div class="week-sub">🟡 Certains jours : ${enPartie.map(d => escapeHTML(agentById[d.agent_id].nom + ' (' + (d.jours||[]).map(jourCourtFR).join(', ') + ')')).join(' · ')}</div>` : '';
     let alerte = '';
-    if (candidats.length === 0 && s.statut !== 'publiee') alerte = '<div class="warn-text">Aucun agent ne s\'est déclaré disponible — vous pouvez tout de même en affecter un manuellement ci-dessous</div>';
+    if (enPartie.length && candidats.length === 0 && s.statut !== 'publiee') alerte = '<div class="warn-text">Personne pour la semaine entière, mais des élus sont disponibles certains jours : touchez « Partager »</div>';
+    else if (candidats.length === 0 && s.statut !== 'publiee') alerte = '<div class="warn-text">Aucun agent ne s\'est déclaré disponible — vous pouvez tout de même en affecter un manuellement ci-dessous</div>';
     else if (!p && proche && s.statut !== 'publiee') alerte = '<div class="warn-text">⚠ Astreinte dans moins de 7 jours, personne assigné pour l\'instant</div>';
     const evenementsSemaine = Object.entries(evenementsParDate||{})
       .filter(([iso]) => iso >= s.date_debut && iso <= s.date_fin)
@@ -3212,6 +3246,7 @@ async function renderPlanningAdmin(view){
         <div>
           <div class="week-label">${escapeHTML(weekLabel(s))} <span class="pill partiel">${escapeHTML(statutSemaineLabel(s.statut))}</span></div>
           ${alerte || `<div class="week-sub">${candidats.length} ${accord(candidats.length, 'agent(s) disponible(s)')}</div>`}
+          ${enPartieHTML}
           ${evenementsHTML}
           <span class="print-only">${agentAssigne ? escapeHTML(agentAssigne.nom) : '(non assigné)'}</span>
         </div>
@@ -3222,6 +3257,7 @@ async function renderPlanningAdmin(view){
           </select>
           ${p && p.verrouille ? `<button class="ghost" data-role="deverrouiller" data-semaine="${escapeHTML(s.id)}" title="Choix fait à la main, gardé par la génération. Toucher pour laisser la génération le recalculer.">🔒 Choix manuel</button>` : ''}
           <button class="ghost" data-role="partager" data-semaine="${escapeHTML(s.id)}" title="Répartir les jours entre plusieurs élus">Partager</button>
+          <button class="ghost" data-role="partage-possible" data-semaine="${escapeHTML(s.id)}" aria-pressed="${s.partage_possible === true}" title="Permettre aux élus de répondre pour certains jours seulement">${s.partage_possible ? '✓ Partage possible' : 'Partage possible ?'}</button>
           <button class="ghost" data-role="publier" data-semaine="${escapeHTML(s.id)}">Publier</button>
         </div>
       </div>`;
@@ -3367,7 +3403,7 @@ async function renderPlanningAdmin(view){
       const p = planByWeek[semaineId];
       if (!s || !p) { showToast('Aucun agent assigné à cette semaine.', 'error'); return; }
       const actuel = agentByIdTous[p.agent_id];
-      const disponibleIds = new Set((dispoBySemaine[semaineId] || []).filter(d => d.niveau !== 'non').map(d => d.agent_id));
+      const disponibleIds = new Set((dispoBySemaine[semaineId] || []).filter(d => d.niveau === 'oui').map(d => d.agent_id));
       const possibles = eligibles.filter(a => a.id !== p.agent_id);
       const option = a => `<option value="${escapeHTML(a.id)}">${escapeHTML(a.nom)}</option>`;
       const dispos = possibles.filter(a => disponibleIds.has(a.id)), autres = possibles.filter(a => !disponibleIds.has(a.id));
@@ -3406,6 +3442,26 @@ async function renderPlanningAdmin(view){
     });
   });
 
+  // « Partage possible » : les élus peuvent répondre « Certains jours ». On propose
+  // de réécrire à ceux qui n'ont pas répondu ou ont refusé la semaine entière.
+  view.querySelectorAll('[data-role=partage-possible]').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      const cible = e.currentTarget;
+      const s = semainesToutes.find(x => x.id === btn.dataset.semaine);
+      if (!s) return;
+      const activer = !s.partage_possible;
+      const enPartie = (dispoBySemaine[s.id]||[]).filter(d => d.niveau === 'partiel').length;
+      if (!activer && !await confirmer('Ne plus proposer le partage de la ' + weekLabel(s).toLowerCase() + ' ?' + (enPartie ? '\n\nLes réponses « Certains jours » déjà reçues sont gardées.' : ''))) return;
+      const { error } = await sb.from('semaines').update({ partage_possible: activer }).eq('id', s.id);
+      if (error) { showToast('Erreur : ' + error.message, 'error'); return; }
+      if (activer && await confirmer('Partage autorisé pour la ' + weekLabel(s).toLowerCase() + '.\n\nEnvoyer maintenant un email aux élus qui n\'ont pas répondu ou ont refusé la semaine entière ? Ceux qui ont déclaré une absence sur toute la semaine ne sont pas dérangés.')) {
+        const res = await envoyerEmailServeur('relance', { semaine_id: s.id, partage: true });
+        showToast(res.ok ? (res.envoyes || 0) + ' ' + accord(res.envoyes || 0, 'email(s) envoyé(s)') + '.' : 'Partage autorisé, mais l\'envoi a échoué' + (res.erreur ? ' (' + res.erreur + ')' : '') + '.', res.ok ? 'success' : 'error');
+      } else showToast(activer ? 'Partage autorisé.' : 'Partage retiré.', 'success');
+      renderView();
+    });
+  });
+
   // Partager une semaine entre plusieurs élus, jour par jour (publiée ou non).
   // Choisir un élu remplit aussi les jours suivants : deux choix suffisent
   // pour couper une semaine en deux.
@@ -3418,23 +3474,32 @@ async function renderPlanningAdmin(view){
       const dejaPubliee = s.statut === 'publiee';
       const acceptes = dejaPubliee ? (remplacementsParSemaine[semaineId] || []) : [];
       const dejaPartagee = acceptes.some(r => r.partage);
-      const niveaux = Object.fromEntries((dispoBySemaine[semaineId] || []).map(d => [d.agent_id, d.niveau]));
-      const rang = a => niveaux[a.id] === 'non' ? 2 : niveaux[a.id] ? 0 : 1;
-      const groupes = ['Déclarés disponibles', 'Sans réponse', 'Déclarés indisponibles'];
-      const jours = [];
-      for (const d = new Date(s.date_debut + 'T12:00:00'); toISODate(d) <= s.date_fin; d.setDate(d.getDate() + 1)) jours.push(toISODate(d));
-      const actuel = {};
-      repartitionSemaine(s, p ? p.agent_id : '', acceptes).forEach(x => jours.forEach(j => { if (j >= x.debut && j <= x.fin) actuel[j] = x.id || ''; }));
-      const options = choisi => '<option value="">— choisir —</option>' + groupes.map((g, i) => {
-        const liste = eligibles.filter(a => rang(a) === i);
+      const dispoDe = Object.fromEntries((dispoBySemaine[semaineId] || []).map(d => [d.agent_id, d]));
+      const rang = (id, j) => { const l = libreCeJour(dispoDe[id], j); return l === null ? 1 : l ? 0 : 2; };
+      const groupes = ['Disponibles ce jour', 'Sans réponse', 'Indisponibles ce jour'];
+      const jours = joursSemaine(s);
+      let actuel = {};
+      const proposition = !p && !dejaPubliee;
+      if (proposition) {
+        // Jours d'astreinte des 12 derniers mois (et à venir), pour départager.
+        const depuis = new Date(); depuis.setFullYear(depuis.getFullYear() - 1);
+        const charge = {};
+        semainesToutes.filter(x => x.statut === 'publiee' && x.date_fin >= toISODate(depuis) && planByWeek[x.id]).forEach(x =>
+          repartitionSemaine(x, planByWeek[x.id].agent_id, remplacementsParSemaine[x.id]).forEach(u => {
+            charge[u.id] = (charge[u.id] || 0) + joursSemaine({ date_debut: u.debut, date_fin: u.fin }).length;
+          }));
+        actuel = proposerPartage(jours, (dispoBySemaine[semaineId] || []).filter(d => eligibles.some(a => a.id === d.agent_id)), charge);
+      } else repartitionSemaine(s, p ? p.agent_id : '', acceptes).forEach(x => jours.forEach(j => { if (j >= x.debut && j <= x.fin) actuel[j] = x.id || ''; }));
+      const options = (choisi, j) => '<option value="">— choisir —</option>' + groupes.map((g, i) => {
+        const liste = eligibles.filter(a => rang(a.id, j) === i);
         return liste.length ? `<optgroup label="${g}">${liste.map(a => `<option value="${escapeHTML(a.id)}" ${a.id === choisi ? 'selected' : ''}>${escapeHTML(a.nom)}</option>`).join('')}</optgroup>` : '';
       }).join('') + (choisi && !eligibles.some(a => a.id === choisi) ? `<option value="${escapeHTML(choisi)}" selected>${escapeHTML((agentByIdTous[choisi]||{nom:'—'}).nom)}</option>` : '');
       openModal(`
         <h3>Partager la semaine</h3>
-        <div class="week-sub" style="margin-bottom:10px;">${escapeHTML(weekLabel(s))}. Choisir un élu remplit aussi les jours suivants.</div>
+        <div class="week-sub" style="margin-bottom:10px;">${escapeHTML(weekLabel(s))}. ${Object.keys(actuel).length && proposition ? 'Proposition d\'après les réponses des élus : vérifiez, puis ajustez.' : 'Choisir un élu remplit aussi les jours suivants.'}</div>
         ${jours.map(j => `<div style="display:grid;grid-template-columns:104px 1fr;gap:8px;align-items:center;margin-bottom:6px;">
           <label for="partage-${j}" style="margin:0;">${escapeHTML(jourCourtFR(j))}</label>
-          <select id="partage-${j}" data-partage="${j}" style="width:100%;margin:0;" ${j < today && dejaPubliee ? 'disabled' : ''}>${options(actuel[j])}</select>
+          <select id="partage-${j}" data-partage="${j}" style="width:100%;margin:0;" ${j < today && dejaPubliee ? 'disabled' : ''}>${options(actuel[j], j)}</select>
         </div>`).join('')}
         <div class="week-sub" id="partage-bilan" aria-live="polite" style="margin-top:10px;"></div>
         <div class="msg" id="modal-msg"></div>
@@ -3448,13 +3513,14 @@ async function renderPlanningAdmin(view){
       const bilan = () => {
         const n = {};
         champs.forEach(c => { if (c.value) n[c.value] = (n[c.value] || 0) + 1; });
-        document.getElementById('partage-bilan').textContent = Object.entries(n).map(([id, k]) => nomDe(id) + ' : ' + k + (k > 1 ? ' jours' : ' jour')).join(' · ');
+        document.getElementById('partage-bilan').textContent = Object.entries(n).map(([id, k]) => nomDe(id) + ' : ' + k + (k > 1 ? ' jours' : ' jour')).join(' · ') +
+          (() => { const v = champs.filter(c => !c.value).length; return v ? (Object.keys(n).length ? ' · ' : '') + v + (v > 1 ? ' jours à pourvoir' : ' jour à pourvoir') : ''; })();
       };
       champs.forEach((c, i) => {
         c.dataset.avant = c.value;
         c.addEventListener('change', () => {
           const avant = c.dataset.avant;
-          for (let k = i + 1; k < champs.length && champs[k].value === avant; k++) { champs[k].value = c.value; champs[k].dataset.avant = c.value; }
+          for (let k = i + 1; k < champs.length && champs[k].value === avant && (!c.value || rang(c.value, champs[k].dataset.partage) !== 2); k++) { champs[k].value = c.value; champs[k].dataset.avant = c.value; }
           c.dataset.avant = c.value;
           document.getElementById('modal-msg').textContent = '';
           bilan();

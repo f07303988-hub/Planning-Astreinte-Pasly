@@ -72,10 +72,11 @@ function echapper(s: string): string {
 }
 
 // ---------- Réponse directe depuis l'email ----------
-// Une semaine à déclarer : deux boutons, « Disponible » et « Indisponible ».
+// Une semaine à déclarer : « Disponible », « Indisponible » et, si la semaine
+// est ouverte au partage, « Certains jours ».
 // Plusieurs semaines : un seul bouton, vers la page reponse.html qui les
 // affiche toutes et les enregistre en une fois, sans se connecter.
-type SemaineAFaire = { libelle: string; jeton: string };
+type SemaineAFaire = { libelle: string; jeton: string; partage?: boolean };
 const lienReponse = (jeton: string, r = '') => `${APP_URL}reponse.html#j=${jeton}${r ? '&r=' + r : ''}`;
 
 // Codes secrets, un par personne et par semaine (créés s'ils n'existent pas).
@@ -97,13 +98,14 @@ function blocReponseHtml(semaines: SemaineAFaire[]): string {
   if (!semaines.length) return '';
   const j = semaines[semaines.length - 1].jeton;       // le lien reste valable jusqu'à la dernière semaine
   if (semaines.length === 1) {
-    return '<p>' + b(lienReponse(j, 'oui'), 'Disponible', '#1B2A41', '#FFFFFF') + b(lienReponse(j, 'non'), 'Indisponible', '#FFFFFF', '#1B2A41') + '</p>';
+    return '<p>' + b(lienReponse(j, 'oui'), semaines[0].partage ? 'Toute la semaine' : 'Disponible', '#1B2A41', '#FFFFFF') +
+      (semaines[0].partage ? b(lienReponse(j, 'jours'), 'Certains jours', '#1B2A41', '#FFFFFF') : '') + b(lienReponse(j, 'non'), 'Indisponible', '#FFFFFF', '#1B2A41') + '</p>';
   }
   return `<ul>${semaines.map(s => `<li>${echapper(s.libelle)}</li>`).join('')}</ul>` +
     '<p>' + b(lienReponse(j), `Répondre pour les ${semaines.length} semaines`, '#1B2A41', '#FFFFFF') + '</p>';
 }
 const blocReponseTexte = (semaines: SemaineAFaire[]) => !semaines.length ? '' : semaines.length === 1
-  ? `\nDisponible : ${lienReponse(semaines[0].jeton, 'oui')}\nIndisponible : ${lienReponse(semaines[0].jeton, 'non')}\n`
+  ? `\nDisponible : ${lienReponse(semaines[0].jeton, 'oui')}${semaines[0].partage ? '\nCertains jours : ' + lienReponse(semaines[0].jeton, 'jours') : ''}\nIndisponible : ${lienReponse(semaines[0].jeton, 'non')}\n`
   : semaines.map(s => `- ${s.libelle}\n`).join('') + `\nRépondre pour toutes ces semaines : ${lienReponse(semaines[semaines.length - 1].jeton)}\n`;
 
 // ---------- Envoi Brevo ----------
@@ -335,7 +337,8 @@ Deno.serve(async (req) => {
       const jours = Math.round((Date.parse(s.date_debut) - Date.parse(today)) / 86400000);
       const palier = jours <= 1 ? 'J-1' : jours <= 3 ? 'J-3' : jours <= 7 ? 'J-7' : 'J-15';
       const niveau = new Map((declarees ?? []).filter(d => d.semaine_id === s.id).map(d => [d.agent_id, d.niveau]));
-      const dispo = elus.filter(a => niveau.has(a.id) && niveau.get(a.id) !== 'non').map(a => a.nom);
+      const dispo = elus.filter(a => niveau.get(a.id) === 'oui').map(a => a.nom);
+      const enPartie = elus.filter(a => niveau.get(a.id) === 'partiel').map(a => a.nom);
       const muets = elus.filter(a => !niveau.has(a.id)).map(a => a.nom);
       const propose = agentById[(proposes ?? []).find(p => p.semaine_id === s.id)?.agent_id ?? ''];
       const quand = jours <= 0 ? "commence aujourd'hui" : jours === 1 ? 'commence demain' : `commence dans ${jours} jours`;
@@ -353,6 +356,7 @@ Deno.serve(async (req) => {
         liste: [
           propose ? `Titulaire proposé, à publier : ${propose.nom}` : 'Aucun titulaire proposé',
           `Disponibles : ${dispo.join(', ') || 'personne'}`,
+          ...(enPartie.length ? [`Disponibles certains jours : ${enPartie.join(', ')}`] : []),
           `Sans réponse : ${muets.join(', ') || 'personne'}`,
           ...(a.role === 'admin' ? [] : ['Message envoyé en copie, pour information'])
         ]
@@ -409,7 +413,7 @@ Deno.serve(async (req) => {
       for (const [e, sem] of duesPar) {
         const liens = sem.map(s => ({ s, j: codes.get(s.id + '|' + e.agentId) }));
         if (liens.every(x => x.j)) e.aFaire = liens.map(({ s, j }) => ({
-          libelle: `Du ${dateLongue(s.date_debut)} au ${dateLongue(s.date_fin)}, avant le ${dateLongue(s.date_limite_dispo)}`, jeton: j!
+          libelle: `Du ${dateLongue(s.date_debut)} au ${dateLongue(s.date_fin)}, avant le ${dateLongue(s.date_limite_dispo)}`, jeton: j!, partage: s.partage_possible === true
         }));
       }
     }

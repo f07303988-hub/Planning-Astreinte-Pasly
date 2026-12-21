@@ -4,7 +4,8 @@
 // Appelée par la page reponse.html de l'appli :
 //   POST { j: <code secret> }                 → semaines encore ouvertes de cette
 //                                               personne, avec ses réponses actuelles
-//   POST { j, reponses: { <semaine>: 'oui'|'non', … } } → enregistre en une fois
+//   POST { j, reponses: { <semaine>: 'oui'|'non'|['AAAA-MM-JJ', …], … } } → enregistre
+//                                               en une fois (liste de jours : semaine ouverte au partage)
 //
 // Rien n'est enregistré à la simple ouverture du lien : certaines messageries
 // ouvrent d'elles-mêmes les liens reçus pour les contrôler.
@@ -42,11 +43,13 @@ Deno.serve(async (req) => {
   if (!/^[0-9a-f]{48}$/.test(jeton)) return reponse({ erreur: 'Ce lien n\'est pas valide.' }, 404);
 
   if (corps.reponse !== undefined && corps.reponse !== 'oui' && corps.reponse !== 'non') return reponse({ erreur: 'Requête invalide.' }, 400);
-  let choix: [string, string][] | null = null;
+  let choix: [string, string | string[]][] | null = null;
+  const valide = (v: unknown) => v === 'oui' || v === 'non' ||
+    (Array.isArray(v) && v.length > 0 && v.length <= 7 && v.every(j => typeof j === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(j)));
   if (corps.reponses !== undefined) {
     if (!corps.reponses || typeof corps.reponses !== 'object' || Array.isArray(corps.reponses)) return reponse({ erreur: 'Requête invalide.' }, 400);
-    choix = Object.entries(corps.reponses as Record<string, string>);
-    if (!choix.length || choix.length > 60 || choix.some(([, v]) => v !== 'oui' && v !== 'non')) return reponse({ erreur: 'Requête invalide.' }, 400);
+    choix = Object.entries(corps.reponses as Record<string, string | string[]>);
+    if (!choix.length || choix.length > 60 || choix.some(([, v]) => !valide(v))) return reponse({ erreur: 'Requête invalide.' }, 400);
   }
 
   const { data: lien, error: errL } = await sb.from('reponse_jetons').select('semaine_id, agent_id').eq('jeton', jeton).maybeSingle();
@@ -62,8 +65,8 @@ Deno.serve(async (req) => {
   const [{ data: agent, error: errA }, { data: origine, error: errO }, { data: ouvertes, error: errS }, { data: dispos, error: errD }] = await Promise.all([
     sb.from('agents').select('nom, actif, role, eligible_astreinte').eq('id', lien.agent_id).maybeSingle(),
     sb.from('semaines').select('date_debut, date_fin, date_limite_dispo').eq('id', lien.semaine_id).maybeSingle(),
-    sb.from('semaines').select('id, date_debut, date_fin, date_limite_dispo').eq('statut', 'ouverte').gte('date_fin', aujourdhui).order('date_debut'),
-    sb.from('disponibilites').select('semaine_id, niveau').eq('agent_id', lien.agent_id)
+    sb.from('semaines').select('id, date_debut, date_fin, date_limite_dispo, partage_possible').eq('statut', 'ouverte').gte('date_fin', aujourdhui).order('date_debut'),
+    sb.from('disponibilites').select('semaine_id, niveau, jours').eq('agent_id', lien.agent_id)
   ]);
   if (errA || errO || errS || errD) return reponse({ erreur: 'Service momentanément indisponible.' }, 500);
   if (!agent || !origine || !agent.actif || agent.role === 'lecteur' || agent.eligible_astreinte === false || origine.date_fin < aujourdhui) {
@@ -71,19 +74,29 @@ Deno.serve(async (req) => {
   }
 
   const niveau = new Map((dispos ?? []).map(d => [d.semaine_id, d.niveau]));
+  const jours = new Map((dispos ?? []).map(d => [d.semaine_id, d.jours ?? []]));
   let refusees = 0;
   if (choix) {
     // Une semaine publiée entre-temps n'est pas modifiée ; les autres le sont.
-    const ids = new Set((ouvertes ?? []).map(s => s.id));
-    const valables = choix.filter(([id]) => ids.has(id));
+    const parId = new Map((ouvertes ?? []).map(s => [s.id, s]));
+    const valables = choix.filter(([id, v]) => {
+      const s = parId.get(id);
+      return !!s && (!Array.isArray(v) || (s.partage_possible && v.every(j => j >= s.date_debut && j <= s.date_fin)));
+    });
     refusees = choix.length - valables.length;
     if (valables.length) {
       // La priorité éventuellement choisie dans l'appli est conservée (non transmise ici).
       const { error } = await sb.from('disponibilites').upsert(valables.map(([semaine_id, v]) => ({
-        semaine_id, agent_id: lien.agent_id, niveau: v, jours: [], updated_at: new Date().toISOString()
+        semaine_id, agent_id: lien.agent_id, niveau: Array.isArray(v) ? 'partiel' : v, jours: Array.isArray(v) ? v : [], updated_at: new Date().toISOString()
       })), { onConflict: 'semaine_id,agent_id' });
       if (error) { console.error(error); return reponse({ erreur: 'Les réponses n\'ont pas pu être enregistrées.' }, 500); }
-      valables.forEach(([id, v]) => niveau.set(id, v));
+      for (const [id, v] of valables) {              // tous les jours cochés = la semaine entière
+        const s = parId.get(id)!;
+        const nb = Math.round((Date.parse(s.date_fin) - Date.parse(s.date_debut)) / 86400000) + 1;
+        const tous = Array.isArray(v) && new Set(v).size === nb;
+        niveau.set(id, tous ? 'oui' : Array.isArray(v) ? 'partiel' : v);
+        jours.set(id, Array.isArray(v) && !tous ? [...new Set(v)].sort() : []);
+      }
     }
   }
   const semaineLien = {           // champs lus par l'ancienne version de la page
@@ -93,7 +106,8 @@ Deno.serve(async (req) => {
   return reponse({
     ...semaineLien, nom: agent.nom, origine: lien.semaine_id, refusees,
     semaines: (ouvertes ?? []).map(s => ({
-      id: s.id, debut: s.date_debut, fin: s.date_fin, limite: s.date_limite_dispo, reponse: niveau.get(s.id) ?? null
+      id: s.id, debut: s.date_debut, fin: s.date_fin, limite: s.date_limite_dispo, reponse: niveau.get(s.id) ?? null,
+      partage: s.partage_possible === true, jours: jours.get(s.id) ?? []
     }))
   }, ancienne && refusees ? 409 : 200);
 });
