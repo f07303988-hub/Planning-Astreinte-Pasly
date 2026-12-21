@@ -4,7 +4,9 @@
 //   { notification_id }  → envoie par email une notification d'échange ou de
 //                          remplacement (reçue, acceptée, refusée) à son destinataire,
 //                          ou l'annonce d'un changement de titulaire décidé par
-//                          l'administrateur (ancien titulaire, remplaçant annulé) ;
+//                          l'administrateur (ancien titulaire, remplaçant annulé), ou
+//                          à l'administrateur, un élu disponible pour une semaine
+//                          proche encore à pourvoir (tri fait par le déclencheur) ;
 //   { echange_ouvert_id } / { remplacement_ouvert_id }
 //                        → demande « ouverte à tous » : prévient chaque agent
 //                          éligible (sauf le demandeur).
@@ -30,7 +32,9 @@ const SUJETS: Record<string, string> = {
   remplacement_refuse: 'Remplacement d\'astreinte refusé',
   // Changement de titulaire d'une semaine publiée, décidé par l'administrateur
   astreinte_retiree: 'Vous n\'êtes plus d\'astreinte',
-  remplacement_annule: 'Remplacement d\'astreinte annulé'
+  remplacement_annule: 'Remplacement d\'astreinte annulé',
+  // Vers l'administrateur : semaine non publiée débutant dans 15 jours ou moins
+  admin_disponibilite: 'Un élu est disponible pour une astreinte à pourvoir'
 };
 const A_REPONDRE = ['echange_recu', 'remplacement_recu'];
 
@@ -110,7 +114,8 @@ Deno.serve(async (req) => {
     if (!n || !SUJETS[n.type]) return json({ ignore: true });
     const { data: a } = await sb.from('agents').select('nom, email, actif').eq('id', n.agent_id).maybeSingle();
     if (!a || !a.actif || !a.email) return json({ ignore: true });
-    const suite = A_REPONDRE.includes(n.type) ? ' Pour répondre, ouvrez l\'appli, onglet « Échanges ».' : '';
+    const suite = A_REPONDRE.includes(n.type) ? ' Pour répondre, ouvrez l\'appli, onglet « Échanges ».'
+      : n.type === 'admin_disponibilite' ? ' Pour lui attribuer la semaine, ouvrez l\'appli, onglet « Planning », puis publiez.' : '';
     messages.push({ email: a.email, nom: a.nom, sujet: SUJETS[n.type], texte: sansEmoji(n.message) + suite });
 
   } else if (corps.echange_ouvert_id || corps.remplacement_ouvert_id) {
