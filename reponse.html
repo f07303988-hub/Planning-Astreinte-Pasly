@@ -90,7 +90,7 @@
       if (r.statut === 409) return clos();
       if (!r.ok) throw new Error(r.d.erreur);
       afficher('Réponse enregistrée', 'Vous êtes ' + libelle[valeur] + ' la semaine ' + periode() +
-        '. Vous pouvez changer d\'avis tant que la semaine n\'est pas publiée, au plus tard le ' + jour(infos.limite) + '.');
+        '. Vous pouvez changer d\'avis tant que la semaine n\'est pas publiée.');
       var autre = valeur === 'oui' ? 'non' : 'oui';
       $('b1').hidden = true;
       bouton($('b2'), autre, 'Modifier : ' + libelle[autre], false);
