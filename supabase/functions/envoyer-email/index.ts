@@ -10,6 +10,9 @@
 //                                            crée aussi une notification (cloche + alerte téléphone),
 //                                            une seule par personne en 15 minutes
 //   { action: 'evenement',   evenement_id } → participants désignés (admin ou gestion événements)
+//   { action: 'essai',       semaine_id }  → email de disponibilité avec ses boutons, envoyé aux seuls
+//                                            administrateurs (service_role uniquement), pour vérifier
+//                                            l'affichage et les liens sans écrire aux élus
 //
 // Sécurité : l'appli n'envoie que des identifiants. Destinataires et textes
 // sont déterminés ICI, à partir de la base : impossible de s'en servir pour
@@ -166,6 +169,8 @@ Deno.serve(async (req) => {
   const messages: Message[] = [];
   // Relance : semaines restant à déclarer, agent par agent (pour la notification).
   let relance: Map<string, any[]> | null = null;
+  // Semaines à proposer en boutons de réponse, agent par agent (relance ou essai).
+  let boutons: Map<string, any[]> | null = null;
   // Éléments concernés par l'envoi (garde-fou « 5 envois par heure »).
   let cibles: string[] = [];
 
@@ -208,6 +213,7 @@ Deno.serve(async (req) => {
     ]);
     const aRepondu = new Set((dispos ?? []).map(d => d.semaine_id + '|' + d.agent_id));
     relance = new Map();
+    boutons = relance;
     cibles = ouvertes.map(s => s.id);
     for (const a of agents ?? []) {
       if (!a.actif || !a.email || a.role === 'lecteur' || a.eligible_astreinte === false || a.categorie === 'communal') continue;
@@ -224,6 +230,19 @@ Deno.serve(async (req) => {
           texte: `Merci de déclarer votre disponibilité pour les ${aFaire.length} semaines suivantes :`,
           liste: aFaire.map(s => `du ${dateLongue(s.date_debut)} au ${dateLongue(s.date_fin)} — à déclarer avant le ${dateLongue(s.date_limite_dispo)}`) });
       }
+    }
+  } else if (corps.action === 'essai') {
+    if (!estServeur) return reponse({ erreur: 'Action réservée au serveur.' }, 403);
+    const { data: s } = await sb.from('semaines').select('*').eq('id', corps.semaine_id ?? '').maybeSingle();
+    if (!s) return reponse({ erreur: 'Semaine introuvable.' }, 404);
+    const { data: admins } = await sb.from('agents').select('id, nom, email').eq('role', 'admin').eq('actif', true);
+    cibles = [s.id];
+    boutons = new Map();
+    for (const a of admins ?? []) {
+      if (!a.email) continue;
+      boutons.set(a.id, [s]);
+      messages.push({ agentId: a.id, email: a.email, nom: a.nom, sujet: 'ESSAI — Boutons de réponse', lien: lienDispos(s.id),
+        texte: `Ceci est un essai, envoyé à vous seul. Semaine utilisée : du ${dateLongue(s.date_debut)} au ${dateLongue(s.date_fin)}.` });
     }
   } else if (corps.action === 'evenement') {
     if (!gereEvenements) return reponse({ erreur: 'Vous ne gérez pas les événements.' }, 403);
@@ -283,11 +302,11 @@ Deno.serve(async (req) => {
     }
   }
 
-  // Relance : boutons de réponse directe, semaine par semaine.
-  if (relance) {
-    const codes = await codesReponse(sb, [...relance].flatMap(([agent_id, sem]) => sem.map(s => ({ semaine_id: s.id, agent_id }))));
+  // Boutons de réponse directe, semaine par semaine.
+  if (boutons) {
+    const codes = await codesReponse(sb, [...boutons].flatMap(([agent_id, sem]) => sem.map(s => ({ semaine_id: s.id, agent_id }))));
     for (const m of messages) {
-      const liens = (relance.get(m.agentId ?? '') ?? []).map(s => ({ s, j: codes.get(s.id + '|' + m.agentId) }));
+      const liens = (boutons.get(m.agentId ?? '') ?? []).map(s => ({ s, j: codes.get(s.id + '|' + m.agentId) }));
       if (liens.length && liens.every(x => x.j)) m.aFaire = liens.map(({ s, j }) => ({
         libelle: `Du ${dateLongue(s.date_debut)} au ${dateLongue(s.date_fin)}, avant le ${dateLongue(s.date_limite_dispo)}`,
         oui: lienReponse(j!, 'oui'), non: lienReponse(j!, 'non')

@@ -7,7 +7,8 @@
 //      et au remplaçant d'un jour, la veille de son remplacement ;
 //   3. aux admins, une alerte quand une semaine approche sans être publiée :
 //      15 jours avant, puis 7 jours, 3 jours et la veille tant que rien n'est
-//      publié, avec la liste des élus disponibles et de ceux sans réponse ;
+//      publié, avec la liste des élus disponibles et de ceux sans réponse
+//      (copie au maire à 3 jours et la veille) ;
 //   4. aux agents éligibles qui n'ont pas encore déclaré leur disponibilité,
 //      un rappel 7 jours puis 2 jours avant la date limite d'une semaine
 //      ouverte — un seul email par personne, même pour plusieurs semaines,
@@ -31,6 +32,10 @@ const BREVO_API_KEY = Deno.env.get('BREVO_API_KEY') ?? '';
 const SENDER_EMAIL = Deno.env.get('BREVO_SENDER_EMAIL') ?? '';
 const SENDER_NAME = 'Commune de Pasly — Astreintes';
 const APP_URL = 'https://f07303988-hub.github.io/Planning-Astreinte-Pasly/';
+
+// Copie des alertes « semaine non publiée » à J-3 et J-1 : fiche du maire dans
+// la table agents (à remplacer si le maire change ; vide = pas de copie).
+const COPIE_MAIRE_ID = '7854a97d-b010-4fab-b227-0429580d4b86';
 
 // ---------- Dates, toujours à l'heure de Paris ----------
 function aujourdhuiParis(): string {
@@ -295,18 +300,21 @@ Deno.serve(async (req) => {
       const propose = agentById[(proposes ?? []).find(p => p.semaine_id === s.id)?.agent_id ?? ''];
       const quand = jours <= 0 ? "commence aujourd'hui" : jours === 1 ? 'commence demain' : `commence dans ${jours} jours`;
       const base = `La semaine du ${dateLongue(s.date_debut)} au ${dateLongue(s.date_fin)} ${quand} et n'est pas publiée`;
-      const lot: Envoi[] = admins.map(a => ({
+      const maire = agentById[COPIE_MAIRE_ID];
+      const copie = (palier === 'J-3' || palier === 'J-1') && maire && maire.actif && maire.email && maire.role !== 'admin' ? [maire] : [];
+      const lot: Envoi[] = [...admins, ...copie].map(a => ({
         type: 'non_publiee', email: a.email, nom: a.nom,
         // Clé historique conservée pour J-15 : les alertes déjà parties ne sont pas renvoyées.
         cle: `non_publiee|${s.id}|${s.date_debut}|${a.id}${palier === 'J-15' ? '' : '|' + palier}`, agentId: a.id,
-        contexte: { tab: 'admin-planning', semaine_id: s.id },
-        sujet: (palier === 'J-1' ? 'URGENT — ' : '') + `Astreinte non publiée : semaine du ${dateLongue(s.date_debut)}`,
+        contexte: { tab: a.role === 'admin' ? 'admin-planning' : 'planning', semaine_id: s.id },
+        sujet: (a.role === 'admin' ? '' : 'Copie — ') + (palier === 'J-1' ? 'URGENT — ' : '') + `Astreinte non publiée : semaine du ${dateLongue(s.date_debut)}`,
         texte: base + ' :',
         notif: base + '.',
         liste: [
           propose ? `Titulaire proposé, à publier : ${propose.nom}` : 'Aucun titulaire proposé',
           `Disponibles : ${dispo.join(', ') || 'personne'}`,
-          `Sans réponse : ${muets.join(', ') || 'personne'}`
+          `Sans réponse : ${muets.join(', ') || 'personne'}`,
+          ...(a.role === 'admin' ? [] : ['Message envoyé en copie, pour information'])
         ]
       }));
       if (await traiter(lot) && !test && !s.rappel_non_prise_envoye) {
