@@ -5,11 +5,14 @@
 //      sauf à ceux qui ont répondu « absent » ;
 //   2. à l'agent désigné, un rappel 48 h avant le début de son astreinte,
 //      et au remplaçant d'un jour, la veille de son remplacement ;
-//   3. aux admins, une alerte quand une semaine débute dans 15 jours ou moins
-//      sans être publiée ;
+//   3. aux admins, une alerte quand une semaine approche sans être publiée :
+//      15 jours avant, puis 7 jours, 3 jours et la veille tant que rien n'est
+//      publié, avec la liste des élus disponibles et de ceux sans réponse
+//      (copie au maire à 3 jours et la veille) ;
 //   4. aux agents éligibles qui n'ont pas encore déclaré leur disponibilité,
 //      un rappel 7 jours puis 2 jours avant la date limite d'une semaine
-//      ouverte — un seul email par personne, même pour plusieurs semaines.
+//      ouverte — un seul email par personne, même pour plusieurs semaines,
+//      avec des boutons pour répondre sans se connecter.
 // Chaque rappel crée aussi une notification dans la cloche de l'appli, ce
 // qui déclenche l'alerte sur le téléphone (une seule fois par personne).
 // Chaque rappel n'est marqué « envoyé » que si l'envoi a réussi : en cas
@@ -30,6 +33,10 @@ const SENDER_EMAIL = Deno.env.get('BREVO_SENDER_EMAIL') ?? '';
 const SENDER_NAME = 'Commune de Pasly — Astreintes';
 const APP_URL = 'https://f07303988-hub.github.io/Planning-Astreinte-Pasly/';
 
+// Copie des alertes « semaine non publiée » à J-3 et J-1 : fiche du maire dans
+// la table agents (à remplacer si le maire change ; vide = pas de copie).
+const COPIE_MAIRE_ID = '7854a97d-b010-4fab-b227-0429580d4b86';
+
 // ---------- Dates, toujours à l'heure de Paris ----------
 function aujourdhuiParis(): string {
   // 'sv-SE' formate en AAAA-MM-JJ
@@ -49,14 +56,45 @@ function echapper(s: string): string {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 }
 
+// ---------- Réponse directe depuis l'email ----------
+// Chaque semaine à déclarer porte deux liens, « Disponible » et « Indisponible »,
+// vers la page reponse.html : l'agent confirme d'un geste, sans se connecter.
+type SemaineAFaire = { libelle: string; oui: string; non: string };
+const lienReponse = (jeton: string, r: string) => `${APP_URL}reponse.html#j=${jeton}&r=${r}`;
+
+// Codes secrets, un par personne et par semaine (créés s'ils n'existent pas).
+// En cas d'erreur, renvoie une liste vide : l'email part alors avec le seul lien vers l'appli.
+async function codesReponse(sb: any, paires: { semaine_id: string; agent_id: string }[]): Promise<Map<string, string>> {
+  const codes = new Map<string, string>();
+  if (!paires.length) return codes;
+  const { error } = await sb.from('reponse_jetons').upsert(paires, { onConflict: 'semaine_id,agent_id', ignoreDuplicates: true });
+  if (error) { console.error('Codes de réponse non créés', error); return codes; }
+  const { data, error: errL } = await sb.from('reponse_jetons').select('semaine_id, agent_id, jeton')
+    .in('semaine_id', [...new Set(paires.map(p => p.semaine_id))]);
+  if (errL) console.error('Codes de réponse non lus', errL);
+  for (const j of data ?? []) codes.set(j.semaine_id + '|' + j.agent_id, j.jeton);
+  return codes;
+}
+function blocReponseHtml(semaines: SemaineAFaire[]): string {
+  const b = (url: string, texte: string, fond: string, encre: string) =>
+    `<a href="${echapper(url)}" style="display:inline-block;margin:6px 8px 6px 0;padding:12px 18px;border:2px solid #1B2A41;border-radius:3px;background:${fond};color:${encre};text-decoration:none;font-weight:bold">${texte}</a>`;
+  return semaines.map(s => `<p style="margin:18px 0 0">${semaines.length > 1 ? `<strong>${echapper(s.libelle)}</strong><br>` : ''}` +
+    b(s.oui, 'Disponible', '#1B2A41', '#FFFFFF') + b(s.non, 'Indisponible', '#FFFFFF', '#1B2A41') + '</p>').join('');
+}
+const blocReponseTexte = (semaines: SemaineAFaire[]) =>
+  semaines.map(s => `\n${s.libelle}\n  Disponible : ${s.oui}\n  Indisponible : ${s.non}\n`).join('');
+
 // ---------- Envoi Brevo ----------
 // `liste` : lignes affichées en liste à puces sous le texte.
 // `lien` : adresse ouverte par le lien du message (par défaut, l'accueil de l'appli).
+// `aFaire` : semaines à déclarer, avec leurs boutons de réponse (remplacent la liste).
 async function envoyer(to: { email: string; nom: string }, sujet: string, texte: string,
-                       liste: string[] = [], lien: string = APP_URL): Promise<void> {
+                       liste: string[] = [], lien: string = APP_URL, aFaire: SemaineAFaire[] = []): Promise<void> {
+  if (aFaire.length) liste = [];
   const html = `<p>Bonjour ${echapper(to.nom)},</p><p>${echapper(texte)}</p>` +
     (liste.length ? `<ul>${liste.map(l => `<li>${echapper(l)}</li>`).join('')}</ul>` : '') +
-    `<p><a href="${echapper(lien)}">${lien === APP_URL ? 'Ouvrir le planning des astreintes' : 'Déclarer ma disponibilité'}</a></p>` +
+    blocReponseHtml(aFaire) +
+    `<p><a href="${echapper(lien)}">${lien === APP_URL ? 'Ouvrir le planning des astreintes' : aFaire.length ? 'Répondre plutôt dans l\'application' : 'Déclarer ma disponibilité'}</a></p>` +
     `<p style="color:#777;font-size:12px">Message automatique — Commune de Pasly.</p>`;
   const res = await fetch('https://api.brevo.com/v3/smtp/email', {
     method: 'POST',
@@ -66,7 +104,7 @@ async function envoyer(to: { email: string; nom: string }, sujet: string, texte:
       to: [{ email: to.email, name: to.nom }],
       subject: sujet,
       htmlContent: html,
-      textContent: `Bonjour ${to.nom},\n\n${texte}\n${liste.map(l => `- ${l}\n`).join('')}\n${lien}`
+      textContent: `Bonjour ${to.nom},\n\n${texte}\n${liste.map(l => `- ${l}\n`).join('')}${blocReponseTexte(aFaire)}\n${lien}`
     })
   });
   if (!res.ok) throw new Error(`Brevo ${res.status} : ${await res.text()}`);
@@ -113,7 +151,7 @@ function estAppelServeur(req: Request): Promise<boolean> {
 // email (rappel groupé), mémorisés eux aussi une fois l'email parti.
 type Envoi = { type: string; email: string; nom: string; sujet: string; texte: string; cle?: string;
                agentId?: string; contexte?: Record<string, unknown>;
-               liste?: string[]; lien?: string; notif?: string; clesSupp?: string[] };
+               liste?: string[]; lien?: string; notif?: string; clesSupp?: string[]; aFaire?: SemaineAFaire[] };
 
 Deno.serve(async (req) => {
   if (!(await estAppelServeur(req))) return new Response('Accès refusé.', { status: 403 });
@@ -164,7 +202,7 @@ Deno.serve(async (req) => {
           await sb.from('rappels_envoyes').upsert({ cle: e.cle + '|alerte' }, { onConflict: 'cle', ignoreDuplicates: true });
         }
       }
-      try { await envoyer({ email: e.email, nom: e.nom }, e.sujet, e.texte, e.liste, e.lien); }
+      try { await envoyer({ email: e.email, nom: e.nom }, e.sujet, e.texte, e.liste, e.lien, e.aFaire); }
       catch (err) { ok = false; echecs.push(`${e.type} → ${e.email} : ${err}`); continue; }
       if (e.cle) {
         const cles = [e.cle, ...(e.clesSupp ?? [])];
@@ -240,18 +278,49 @@ Deno.serve(async (req) => {
     if (await traiter(lot) && !test) await sb.from('remplacements_jour').update({ rappel_envoye: true }).eq('id', r.id);
   }
 
-  // 3. Semaines non publiées dans 15 jours ou moins → alerte aux admins
+  // 3. Semaines non publiées dans 15 jours ou moins → alerte aux admins.
+  // Quatre paliers (J-15, J-7, J-3, J-1), chacun une seule fois par personne ;
+  // un matin manqué est rattrapé le lendemain, au palier en cours.
   const { data: nonPubliees } = await sb.from('semaines').select('*')
-    .neq('statut', 'publiee').gte('date_debut', today).lte('date_debut', dans15j).eq('rappel_non_prise_envoye', false);
-  for (const s of nonPubliees ?? []) {
-    const lot = admins.map(a => ({
-      type: 'non_publiee', email: a.email, nom: a.nom,
-      cle: `non_publiee|${s.id}|${s.date_debut}|${a.id}`, agentId: a.id,
-      contexte: { tab: 'admin-planning', semaine_id: s.id },
-      sujet: 'Planning à vérifier',
-      texte: `La semaine du ${dateLongue(s.date_debut)} au ${dateLongue(s.date_fin)} n'est toujours pas publiée alors qu'elle approche.`
-    }));
-    if (await traiter(lot) && !test) await sb.from('semaines').update({ rappel_non_prise_envoye: true }).eq('id', s.id);
+    .neq('statut', 'publiee').gte('date_debut', today).lte('date_debut', dans15j).order('date_debut');
+  if (nonPubliees?.length) {
+    const idsS = nonPubliees.map(s => s.id);
+    const [{ data: concernes }, { data: declarees }, { data: proposes }] = await Promise.all([
+      sb.from('agents').select('id, nom, role, actif, eligible_astreinte, categorie').order('nom'),
+      sb.from('disponibilites').select('semaine_id, agent_id, niveau').in('semaine_id', idsS),
+      sb.from('planning').select('semaine_id, agent_id').in('semaine_id', idsS)
+    ]);
+    const elus = (concernes ?? []).filter(a => a.actif && a.role !== 'lecteur' && a.eligible_astreinte !== false && a.categorie !== 'communal');
+    for (const s of nonPubliees) {
+      const jours = Math.round((Date.parse(s.date_debut) - Date.parse(today)) / 86400000);
+      const palier = jours <= 1 ? 'J-1' : jours <= 3 ? 'J-3' : jours <= 7 ? 'J-7' : 'J-15';
+      const niveau = new Map((declarees ?? []).filter(d => d.semaine_id === s.id).map(d => [d.agent_id, d.niveau]));
+      const dispo = elus.filter(a => niveau.has(a.id) && niveau.get(a.id) !== 'non').map(a => a.nom);
+      const muets = elus.filter(a => !niveau.has(a.id)).map(a => a.nom);
+      const propose = agentById[(proposes ?? []).find(p => p.semaine_id === s.id)?.agent_id ?? ''];
+      const quand = jours <= 0 ? "commence aujourd'hui" : jours === 1 ? 'commence demain' : `commence dans ${jours} jours`;
+      const base = `La semaine du ${dateLongue(s.date_debut)} au ${dateLongue(s.date_fin)} ${quand} et n'est pas publiée`;
+      const maire = agentById[COPIE_MAIRE_ID];
+      const copie = (palier === 'J-3' || palier === 'J-1') && maire && maire.actif && maire.email && maire.role !== 'admin' ? [maire] : [];
+      const lot: Envoi[] = [...admins, ...copie].map(a => ({
+        type: 'non_publiee', email: a.email, nom: a.nom,
+        // Clé historique conservée pour J-15 : les alertes déjà parties ne sont pas renvoyées.
+        cle: `non_publiee|${s.id}|${s.date_debut}|${a.id}${palier === 'J-15' ? '' : '|' + palier}`, agentId: a.id,
+        contexte: { tab: a.role === 'admin' ? 'admin-planning' : 'planning', semaine_id: s.id },
+        sujet: (a.role === 'admin' ? '' : 'Copie — ') + (palier === 'J-1' ? 'URGENT — ' : '') + `Astreinte non publiée : semaine du ${dateLongue(s.date_debut)}`,
+        texte: base + ' :',
+        notif: base + '.',
+        liste: [
+          propose ? `Titulaire proposé, à publier : ${propose.nom}` : 'Aucun titulaire proposé',
+          `Disponibles : ${dispo.join(', ') || 'personne'}`,
+          `Sans réponse : ${muets.join(', ') || 'personne'}`,
+          ...(a.role === 'admin' ? [] : ['Message envoyé en copie, pour information'])
+        ]
+      }));
+      if (await traiter(lot) && !test && !s.rappel_non_prise_envoye) {
+        await sb.from('semaines').update({ rappel_non_prise_envoye: true }).eq('id', s.id);
+      }
+    }
   }
 
   // 4. Disponibilités non déclarées à l'approche de la date limite.
@@ -272,6 +341,7 @@ Deno.serve(async (req) => {
     ]);
     const aRepondu = new Set((dispos ?? []).map(d => d.semaine_id + '|' + d.agent_id));
     const lot: Envoi[] = [];
+    const duesPar = new Map<Envoi, any[]>();       // semaines à déclarer, pour les boutons de réponse
     for (const a of eligibles ?? []) {
       if (!a.actif || !a.email || a.role === 'lecteur' || a.eligible_astreinte === false || a.categorie === 'communal') continue;
       const dus = aRappeler.map(s => ({
@@ -292,6 +362,17 @@ Deno.serve(async (req) => {
         liste: un ? undefined : dus.map(x => `du ${dateLongue(x.s.date_debut)} au ${dateLongue(x.s.date_fin)} — date limite : ${dateLongue(x.s.date_limite_dispo)}`),
         notif: un ? undefined : `Disponibilités à déclarer pour ${dus.length} semaines. Première date limite : ${dateLongue(dus.map(x => x.s.date_limite_dispo).sort()[0])}.`
       });
+      duesPar.set(lot[lot.length - 1], dus.map(x => x.s));
+    }
+    if (!test) {
+      const codes = await codesReponse(sb, [...duesPar].flatMap(([e, sem]) => sem.map(s => ({ semaine_id: s.id, agent_id: e.agentId! }))));
+      for (const [e, sem] of duesPar) {
+        const liens = sem.map(s => ({ s, j: codes.get(s.id + '|' + e.agentId) }));
+        if (liens.every(x => x.j)) e.aFaire = liens.map(({ s, j }) => ({
+          libelle: `Du ${dateLongue(s.date_debut)} au ${dateLongue(s.date_fin)}, avant le ${dateLongue(s.date_limite_dispo)}`,
+          oui: lienReponse(j!, 'oui'), non: lienReponse(j!, 'non')
+        }));
+      }
     }
     await traiter(lot);
   }

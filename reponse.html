@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Ma disponibilité — Commune de Pasly</title>
+<link rel="icon" type="image/png" href="icon-192.png">
+<meta name="theme-color" content="#1B2A41">
+<style>
+  @font-face{font-family:'Fraunces';font-weight:100 900;font-display:swap;src:url('polices/fraunces-latin-opsz-normal.woff2') format('woff2');}
+  @font-face{font-family:'IBM Plex Sans';font-weight:400;font-display:swap;src:url('polices/ibm-plex-sans-latin-400-normal.woff2') format('woff2');}
+  @font-face{font-family:'IBM Plex Sans';font-weight:600;font-display:swap;src:url('polices/ibm-plex-sans-latin-600-normal.woff2') format('woff2');}
+  *{box-sizing:border-box;}
+  body{margin:0;background:#EDE7D9;color:#242019;font-family:'IBM Plex Sans',sans-serif;line-height:1.5;}
+  header{background:#1B2A41;color:#EDE7D9;padding:18px 20px;font-family:'Fraunces',serif;font-size:1.2rem;font-weight:600;}
+  main{max-width:520px;margin:0 auto;padding:24px 18px 60px;}
+  .carte{background:#fff;border:1px solid #DED5BF;border-radius:3px;padding:22px 20px;}
+  h1{font-family:'Fraunces',serif;font-weight:600;font-size:1.45rem;line-height:1.25;color:#1B2A41;margin:0 0 12px;}
+  p{margin:0 0 14px;}
+  button{display:block;width:100%;min-height:52px;margin-top:12px;padding:12px;border-radius:3px;border:2px solid #1B2A41;
+    background:#fff;color:#1B2A41;font:600 1.05rem 'IBM Plex Sans',sans-serif;cursor:pointer;}
+  button.principal{background:#1B2A41;color:#fff;}
+  button:focus-visible,a:focus-visible{outline:3px solid #C98A3A;outline-offset:2px;}
+  button:disabled{opacity:.55;cursor:default;}
+  .erreur{color:#A23C1D;font-weight:600;margin:14px 0 0;}
+  .lien{display:inline-block;margin-top:20px;color:#1B2A41;}
+  [hidden]{display:none!important;}
+</style>
+</head>
+<body>
+<header>Commune de Pasly</header>
+<main>
+  <div class="carte" aria-live="polite">
+    <h1 id="titre">Chargement…</h1>
+    <p id="texte"></p>
+    <div id="boutons" hidden>
+      <button id="b1" type="button"></button>
+      <button id="b2" type="button"></button>
+    </div>
+    <p id="erreur" class="erreur" hidden></p>
+  </div>
+  <a class="lien" href="./?onglet=dispos">Ouvrir l'application</a>
+</main>
+<script>
+(function () {
+  var API = 'https://ayfwjgzdspjkmmurefge.supabase.co/functions/v1/repondre-disponibilite';
+  // Le code est placé après « # » : il n'est pas transmis au serveur qui héberge la page.
+  var p = new URLSearchParams(location.hash.slice(1));
+  var code = p.get('j') || '';
+  var choix = p.get('r') === 'non' ? 'non' : 'oui';
+  var $ = function (id) { return document.getElementById(id); };
+  var infos = null;
+
+  function jour(iso) {
+    return new Date(iso + 'T12:00:00Z').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+  }
+  function periode() { return 'du ' + jour(infos.debut) + ' au ' + jour(infos.fin); }
+  function afficher(titre, texte) { $('titre').textContent = titre; $('texte').textContent = texte; }
+  function erreur(t) { $('erreur').textContent = t || ''; $('erreur').hidden = !t; }
+  function bouton(el, valeur, texte, principal) {
+    el.textContent = texte; el.className = principal ? 'principal' : ''; el.hidden = false; el.disabled = false;
+    el.onclick = function () { envoyer(valeur); };
+  }
+  function appeler(corps) {
+    return fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corps) })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, statut: r.status, d: d }; }); });
+  }
+  var libelle = { oui: 'disponible', non: 'indisponible' };
+
+  function clos() {
+    $('boutons').hidden = true;
+    afficher('Les réponses sont closes', 'La semaine ' + periode() + ' n\'est plus ouverte aux réponses. ' +
+      (infos.reponse ? 'Votre réponse enregistrée : ' + libelle[infos.reponse] + '.' : 'Pour signaler un changement, contactez la mairie.'));
+  }
+  function demander() {
+    if (!infos.ouverte) return clos();
+    afficher('Êtes-vous disponible pour l\'astreinte ?', infos.nom + ', semaine ' + periode() + '.' +
+      (infos.reponse ? ' Votre réponse actuelle : ' + libelle[infos.reponse] + '.' : ''));
+    var autre = choix === 'oui' ? 'non' : 'oui';
+    bouton($('b1'), choix, 'Confirmer : ' + libelle[choix], true);
+    bouton($('b2'), autre, 'Je suis plutôt ' + libelle[autre], false);
+    $('boutons').hidden = false;
+  }
+  function envoyer(valeur) {
+    erreur(''); $('b1').disabled = $('b2').disabled = true;
+    appeler({ j: code, reponse: valeur }).then(function (r) {
+      if (r.d.debut) infos = r.d;
+      if (r.statut === 409) return clos();
+      if (!r.ok) throw new Error(r.d.erreur);
+      afficher('Réponse enregistrée', 'Vous êtes ' + libelle[valeur] + ' la semaine ' + periode() +
+        '. Vous pouvez changer d\'avis tant que la semaine n\'est pas publiée, au plus tard le ' + jour(infos.limite) + '.');
+      var autre = valeur === 'oui' ? 'non' : 'oui';
+      $('b1').hidden = true;
+      bouton($('b2'), autre, 'Modifier : ' + libelle[autre], false);
+    }).catch(function () {
+      $('b1').disabled = $('b2').disabled = false;
+      erreur('Ce choix n\'a pas été enregistré. Vérifiez votre connexion et réessayez.');
+    });
+  }
+
+  appeler({ j: code }).then(function (r) {
+    if (!r.ok) {
+      return r.statut === 404
+        ? afficher('Lien non valide', 'Ce lien est incomplet ou n\'est plus valide. Répondez depuis l\'application.')
+        : Promise.reject();
+    }
+    infos = r.d; demander();
+  }).catch(function () {
+    afficher('Page indisponible', 'Vérifiez votre connexion, puis rechargez la page.');
+  });
+})();
+</script>
+</body>
+</html>
