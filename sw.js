@@ -11,7 +11,7 @@
 //     interceptée, elle exige le réseau.
 // Les données gardées sont effacées à la déconnexion (message « vider-donnees »).
 
-const VERSION = '2026-12-03c';
+const VERSION = '2026-12-21';
 const CACHE_APPLI = 'appli-' + VERSION;
 const CACHE_DONNEES = 'donnees';
 const FICHIERS_APPLI = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
@@ -114,6 +114,9 @@ self.addEventListener('fetch', (e) => {
 
   // Fichiers de l'appli (même origine)
   if (url.origin === self.location.origin) {
+    // Page de réponse depuis un email : toujours en direct. La garder en copie
+    // la ferait passer pour l'accueil de l'appli en mode hors ligne.
+    if (url.pathname.endsWith('/reponse.html')) return;
     // Toute ouverture de page (y compris avec le lien de connexion dans l'adresse)
     // retombe sur index.html si le réseau manque.
     const cle = req.mode === 'navigate' ? new Request(new URL('index.html', self.registration.scope)) : req;

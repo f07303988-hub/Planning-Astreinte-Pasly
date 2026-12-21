@@ -54,12 +54,43 @@ function echapper(s: string): string {
 // semaine concernée (mêmes paramètres que les alertes du téléphone).
 const lienDispos = (semaineId: string) => `${APP_URL}?onglet=dispos&semaine=${encodeURIComponent(semaineId)}`;
 
+// ---------- Réponse directe depuis l'email ----------
+// Chaque semaine à déclarer porte deux liens, « Disponible » et « Indisponible »,
+// vers la page reponse.html : l'agent confirme d'un geste, sans se connecter.
+type SemaineAFaire = { libelle: string; oui: string; non: string };
+const lienReponse = (jeton: string, r: string) => `${APP_URL}reponse.html#j=${jeton}&r=${r}`;
+
+// Codes secrets, un par personne et par semaine (créés s'ils n'existent pas).
+// En cas d'erreur, renvoie une liste vide : l'email part alors avec le seul lien vers l'appli.
+async function codesReponse(sb: any, paires: { semaine_id: string; agent_id: string }[]): Promise<Map<string, string>> {
+  const codes = new Map<string, string>();
+  if (!paires.length) return codes;
+  const { error } = await sb.from('reponse_jetons').upsert(paires, { onConflict: 'semaine_id,agent_id', ignoreDuplicates: true });
+  if (error) { console.error('Codes de réponse non créés', error); return codes; }
+  const { data, error: errL } = await sb.from('reponse_jetons').select('semaine_id, agent_id, jeton')
+    .in('semaine_id', [...new Set(paires.map(p => p.semaine_id))]);
+  if (errL) console.error('Codes de réponse non lus', errL);
+  for (const j of data ?? []) codes.set(j.semaine_id + '|' + j.agent_id, j.jeton);
+  return codes;
+}
+function blocReponseHtml(semaines: SemaineAFaire[]): string {
+  const b = (url: string, texte: string, fond: string, encre: string) =>
+    `<a href="${echapper(url)}" style="display:inline-block;margin:6px 8px 6px 0;padding:12px 18px;border:2px solid #1B2A41;border-radius:3px;background:${fond};color:${encre};text-decoration:none;font-weight:bold">${texte}</a>`;
+  return semaines.map(s => `<p style="margin:18px 0 0">${semaines.length > 1 ? `<strong>${echapper(s.libelle)}</strong><br>` : ''}` +
+    b(s.oui, 'Disponible', '#1B2A41', '#FFFFFF') + b(s.non, 'Indisponible', '#FFFFFF', '#1B2A41') + '</p>').join('');
+}
+const blocReponseTexte = (semaines: SemaineAFaire[]) =>
+  semaines.map(s => `\n${s.libelle}\n  Disponible : ${s.oui}\n  Indisponible : ${s.non}\n`).join('');
+
 // `liste` : lignes affichées en liste à puces sous le texte (relance groupée).
+// `aFaire` : semaines à déclarer, avec leurs boutons de réponse (remplacent la liste).
 // `lien` : adresse ouverte par le lien du message (par défaut, l'accueil de l'appli).
-async function envoyer(email: string, nom: string, sujet: string, texte: string, liste: string[] = [], lien: string = APP_URL): Promise<void> {
+async function envoyer(email: string, nom: string, sujet: string, texte: string, liste: string[] = [], lien: string = APP_URL, aFaire: SemaineAFaire[] = []): Promise<void> {
+  if (aFaire.length) liste = [];
   const html = `<p>Bonjour ${echapper(nom)},</p><p>${echapper(texte)}</p>` +
     (liste.length ? `<ul>${liste.map(l => `<li>${echapper(l)}</li>`).join('')}</ul>` : '') +
-    `<p><a href="${echapper(lien)}">${lien === APP_URL ? 'Ouvrir le planning des astreintes' : 'Déclarer ma disponibilité'}</a></p>` +
+    blocReponseHtml(aFaire) +
+    `<p><a href="${echapper(lien)}">${lien === APP_URL ? 'Ouvrir le planning des astreintes' : aFaire.length ? 'Répondre plutôt dans l\'application' : 'Déclarer ma disponibilité'}</a></p>` +
     `<p style="color:#777;font-size:12px">Message automatique — Commune de Pasly.</p>`;
   const res = await fetch('https://api.brevo.com/v3/smtp/email', {
     method: 'POST',
@@ -69,7 +100,7 @@ async function envoyer(email: string, nom: string, sujet: string, texte: string,
       to: [{ email, name: nom }],
       subject: sujet,
       htmlContent: html,
-      textContent: `Bonjour ${nom},\n\n${texte}\n${liste.map(l => `- ${l}\n`).join('')}\n${lien}`
+      textContent: `Bonjour ${nom},\n\n${texte}\n${liste.map(l => `- ${l}\n`).join('')}${blocReponseTexte(aFaire)}\n${lien}`
     })
   });
   if (!res.ok) throw new Error(`Brevo ${res.status} : ${await res.text()}`);
@@ -104,7 +135,7 @@ async function estCleServeur(jwt: string): Promise<boolean> {
   } catch { return false; }
 }
 
-type Message = { email: string; nom: string; sujet: string; texte: string; liste?: string[]; lien?: string };
+type Message = { email: string; nom: string; sujet: string; texte: string; liste?: string[]; lien?: string; agentId?: string; aFaire?: SemaineAFaire[] };
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
@@ -185,11 +216,11 @@ Deno.serve(async (req) => {
       relance.set(a.id, aFaire);
       if (aFaire.length === 1) {
         const s = aFaire[0];
-        messages.push({ email: a.email, nom: a.nom, sujet: 'Rappel — Déclarez votre disponibilité', lien: lienDispos(s.id),
+        messages.push({ agentId: a.id, email: a.email, nom: a.nom, sujet: 'Rappel — Déclarez votre disponibilité', lien: lienDispos(s.id),
           texte: `Merci de déclarer votre disponibilité pour la semaine du ${dateLongue(s.date_debut)} au ${dateLongue(s.date_fin)}, avant le ${dateLongue(s.date_limite_dispo)}.` });
       } else {
         // Un seul email, toutes les semaines restant à déclarer.
-        messages.push({ email: a.email, nom: a.nom, sujet: 'Rappel — Déclarez vos disponibilités', lien: lienDispos(aFaire[0].id),
+        messages.push({ agentId: a.id, email: a.email, nom: a.nom, sujet: 'Rappel — Déclarez vos disponibilités', lien: lienDispos(aFaire[0].id),
           texte: `Merci de déclarer votre disponibilité pour les ${aFaire.length} semaines suivantes :`,
           liste: aFaire.map(s => `du ${dateLongue(s.date_debut)} au ${dateLongue(s.date_fin)} — à déclarer avant le ${dateLongue(s.date_limite_dispo)}`) });
       }
@@ -252,9 +283,21 @@ Deno.serve(async (req) => {
     }
   }
 
+  // Relance : boutons de réponse directe, semaine par semaine.
+  if (relance) {
+    const codes = await codesReponse(sb, [...relance].flatMap(([agent_id, sem]) => sem.map(s => ({ semaine_id: s.id, agent_id }))));
+    for (const m of messages) {
+      const liens = (relance.get(m.agentId ?? '') ?? []).map(s => ({ s, j: codes.get(s.id + '|' + m.agentId) }));
+      if (liens.length && liens.every(x => x.j)) m.aFaire = liens.map(({ s, j }) => ({
+        libelle: `Du ${dateLongue(s.date_debut)} au ${dateLongue(s.date_fin)}, avant le ${dateLongue(s.date_limite_dispo)}`,
+        oui: lienReponse(j!, 'oui'), non: lienReponse(j!, 'non')
+      }));
+    }
+  }
+
   let envoyes = 0; const echecs: string[] = [];
   for (const m of messages) {
-    try { await envoyer(m.email, m.nom, m.sujet, m.texte, m.liste, m.lien); envoyes++; }
+    try { await envoyer(m.email, m.nom, m.sujet, m.texte, m.liste, m.lien, m.aFaire); envoyes++; }
     catch (e) { echecs.push(`${m.nom} : ${e}`); console.error(e); }
   }
   return reponse({ envoyes, echecs: echecs.length });
