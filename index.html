@@ -2655,7 +2655,7 @@ async function renderDispos(view){
       : `<div class="card"><h3>Vos disponibilités</h3>` + semaines.map(s => {
           const d = mesDispos ? dispoMap[s.id] : null;
           // Compatibilité : une éventuelle ancienne valeur 'partiel' est traitée comme 'oui'.
-          const niveau = d ? (d.niveau === 'partiel' ? 'oui' : d.niveau) : 'non';
+          const niveau = d ? (d.niveau === 'partiel' ? 'oui' : d.niveau) : '';
           const priorite = d ? d.priorite : 2;
           return `
           <div class="week-row" data-semaine="${escapeHTML(s.id)}">
@@ -2665,6 +2665,7 @@ async function renderDispos(view){
             </div>
             <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end;">
               <select data-role="niveau">
+                ${niveau ? '' : '<option value="" selected>— À déclarer —</option>'}
                 <option value="non" ${niveau==='non'?'selected':''}>Indisponible</option>
                 <option value="oui" ${niveau==='oui'?'selected':''}>Disponible cette semaine</option>
               </select>
@@ -2702,6 +2703,7 @@ async function renderDispos(view){
     row.querySelector('[data-role=save]').addEventListener('click', async (e) => {
       const niveau = row.querySelector('[data-role=niveau]').value;
       const priorite = parseInt(row.querySelector('[data-role=priorite]').value, 10);
+      if (!niveau) { showToast('Choisissez disponible ou indisponible.', 'error'); return; }
       await withLoading(e.currentTarget, 'Enregistrement…', async () => {
         const payload = {
           semaine_id: semaineId,
@@ -2712,6 +2714,7 @@ async function renderDispos(view){
         };
         const { error } = await sb.from('disponibilites').upsert(payload, { onConflict: 'semaine_id,agent_id' });
         if (error) { showToast('Erreur : ' + error.message, 'error'); return; }
+        row.querySelector('[data-role=niveau] option[value=""]')?.remove();
         showToast('Disponibilité enregistrée.', 'success');
       });
     });
