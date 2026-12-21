@@ -17,6 +17,9 @@
   header{background:#1B2A41;color:#EDE7D9;padding:18px 20px;font-family:'Fraunces',serif;font-size:1.2rem;font-weight:600;}
   main{max-width:520px;margin:0 auto;padding:24px 18px 60px;}
   .carte{background:#fff;border:1px solid #DED5BF;border-radius:3px;padding:22px 20px;}
+  h1:focus{outline:none;}
+  ul{margin:0 0 6px;padding-left:20px;}
+  li{margin-bottom:6px;}
   h1{font-family:'Fraunces',serif;font-weight:600;font-size:1.45rem;line-height:1.25;color:#1B2A41;margin:0 0 12px;}
   p{margin:0 0 14px;}
   button{display:block;width:100%;min-height:52px;margin-top:12px;padding:12px;border-radius:3px;border:2px solid #1B2A41;
@@ -24,6 +27,17 @@
   button.principal{background:#1B2A41;color:#fff;}
   button:focus-visible,a:focus-visible{outline:3px solid #C98A3A;outline-offset:2px;}
   button:disabled{opacity:.55;cursor:default;}
+  fieldset{border:0;border-top:1px solid #DED5BF;margin:0;padding:16px 0;min-width:0;}
+  legend{float:left;width:100%;padding:0;font-weight:600;color:#1B2A41;}
+  .etat{clear:both;margin:0 0 10px;font-size:.92rem;color:#5C5546;}
+  .choix{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+  .choix input{position:absolute;opacity:0;}
+  .choix span{display:flex;align-items:center;justify-content:center;min-height:48px;padding:8px;border:2px solid #B9AF97;border-radius:3px;font-weight:600;cursor:pointer;}
+  .choix label{position:relative;}
+  .choix input:checked + span{background:#1B2A41;border-color:#1B2A41;color:#fff;}
+  .choix input:checked + span::before{content:'✓';margin-right:7px;}
+  .choix input:focus-visible + span{outline:3px solid #C98A3A;outline-offset:2px;}
+  .reste{margin:14px 0 0;}
   .erreur{color:#A23C1D;font-weight:600;margin:14px 0 0;}
   .lien{display:inline-block;margin-top:20px;color:#1B2A41;}
   [hidden]{display:none!important;}
@@ -32,14 +46,17 @@
 <body>
 <header>Commune de Pasly</header>
 <main>
-  <div class="carte" aria-live="polite">
-    <h1 id="titre">Chargement…</h1>
+  <div class="carte">
+    <h1 id="titre" tabindex="-1">Chargement…</h1>
     <p id="texte"></p>
-    <div id="boutons" hidden>
-      <button id="b1" type="button"></button>
-      <button id="b2" type="button"></button>
-    </div>
-    <p id="erreur" class="erreur" hidden></p>
+    <form id="formulaire" hidden>
+      <div id="semaines"></div>
+      <p id="reste" class="reste" aria-live="polite"></p>
+      <button id="enregistrer" type="submit" class="principal"></button>
+    </form>
+    <ul id="bilan" hidden></ul>
+    <button id="modifier" type="button" hidden>Modifier mes réponses</button>
+    <p id="erreur" class="erreur" role="alert" hidden></p>
   </div>
   <a class="lien" href="./?onglet=dispos">Ouvrir l'application</a>
 </main>
@@ -49,56 +66,95 @@
   // Le code est placé après « # » : il n'est pas transmis au serveur qui héberge la page.
   var p = new URLSearchParams(location.hash.slice(1));
   var code = p.get('j') || '';
-  var choix = p.get('r') === 'non' ? 'non' : 'oui';
+  var bouton = p.get('r') === 'oui' || p.get('r') === 'non' ? p.get('r') : null;  // bouton touché dans l'email
   var $ = function (id) { return document.getElementById(id); };
-  var infos = null;
+  var infos = null, choix = {};
+  var libelle = { oui: 'disponible', non: 'indisponible' };
 
-  function jour(iso) {
-    return new Date(iso + 'T12:00:00Z').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+  function jour(iso, annee) {
+    var o = { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' };
+    if (annee) o.year = 'numeric';
+    return new Date(iso + 'T12:00:00Z').toLocaleDateString('fr-FR', o);
   }
-  function periode() { return 'du ' + jour(infos.debut) + ' au ' + jour(infos.fin); }
-  function afficher(titre, texte) { $('titre').textContent = titre; $('texte').textContent = texte; }
+  function periode(s) { return 'du ' + jour(s.debut) + ' au ' + jour(s.fin, true); }
+  function afficher(titre, texte) { $('titre').textContent = titre; $('texte').textContent = texte || ''; $('texte').hidden = !texte; }
   function erreur(t) { $('erreur').textContent = t || ''; $('erreur').hidden = !t; }
-  function bouton(el, valeur, texte, principal) {
-    el.textContent = texte; el.className = principal ? 'principal' : ''; el.hidden = false; el.disabled = false;
-    el.onclick = function () { envoyer(valeur); };
-  }
   function appeler(corps) {
     return fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corps) })
       .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, statut: r.status, d: d }; }); });
   }
-  var libelle = { oui: 'disponible', non: 'indisponible' };
+  function el(nom, props, enfants) {
+    var e = document.createElement(nom);
+    Object.keys(props || {}).forEach(function (k) { e[k] = props[k]; });
+    (enfants || []).forEach(function (c) { e.appendChild(c); });
+    return e;
+  }
 
-  function clos() {
-    $('boutons').hidden = true;
-    afficher('Les réponses sont closes', 'La semaine ' + periode() + ' n\'est plus ouverte aux réponses. ' +
-      (infos.reponse ? 'Votre réponse enregistrée : ' + libelle[infos.reponse] + '.' : 'Pour signaler un changement, contactez la mairie.'));
+  function compter() {
+    var total = infos.semaines.length;
+    var faits = infos.semaines.filter(function (s) { return choix[s.id]; }).length;
+    $('reste').textContent = total === 1 ? '' : faits === total ? 'Toutes les semaines ont une réponse.'
+      : (total - faits) + (total - faits > 1 ? ' semaines sans réponse.' : ' semaine sans réponse.') + ' Vous pourrez y revenir plus tard.';
+    $('reste').hidden = total === 1;
+    $('enregistrer').textContent = total === 1 ? 'Confirmer ma réponse' : 'Enregistrer mes réponses';
+    $('enregistrer').disabled = !faits;
+  }
+  function option(s, valeur) {
+    var i = el('input', { type: 'radio', name: s.id, value: valeur, checked: choix[s.id] === valeur });
+    i.onchange = function () { choix[s.id] = valeur; erreur(''); compter(); };
+    return el('label', {}, [i, el('span', { textContent: valeur === 'oui' ? 'Disponible' : 'Indisponible' })]);
   }
   function demander() {
-    if (!infos.ouverte) return clos();
-    afficher('Êtes-vous disponible pour l\'astreinte ?', infos.nom + ', semaine ' + periode() + '.' +
-      (infos.reponse ? ' Votre réponse actuelle : ' + libelle[infos.reponse] + '.' : ''));
-    var autre = choix === 'oui' ? 'non' : 'oui';
-    bouton($('b1'), choix, 'Confirmer : ' + libelle[choix], true);
-    bouton($('b2'), autre, 'Je suis plutôt ' + libelle[autre], false);
-    $('boutons').hidden = false;
-  }
-  function envoyer(valeur) {
-    erreur(''); $('b1').disabled = $('b2').disabled = true;
-    appeler({ j: code, reponse: valeur }).then(function (r) {
-      if (r.d.debut) infos = r.d;
-      if (r.statut === 409) return clos();
-      if (!r.ok) throw new Error(r.d.erreur);
-      afficher('Réponse enregistrée', 'Vous êtes ' + libelle[valeur] + ' la semaine ' + periode() +
-        '. Vous pouvez changer d\'avis tant que la semaine n\'est pas publiée.');
-      var autre = valeur === 'oui' ? 'non' : 'oui';
-      $('b1').hidden = true;
-      bouton($('b2'), autre, 'Modifier : ' + libelle[autre], false);
-    }).catch(function () {
-      $('b1').disabled = $('b2').disabled = false;
-      erreur('Ce choix n\'a pas été enregistré. Vérifiez votre connexion et réessayez.');
+    $('bilan').hidden = $('modifier').hidden = true;
+    if (!infos.semaines.length) {
+      $('formulaire').hidden = true;
+      return afficher('Les réponses sont closes', 'Aucune semaine n\'attend de réponse de votre part. Pour signaler un changement, contactez la mairie.');
+    }
+    var seule = infos.semaines.length === 1;
+    afficher('Êtes-vous disponible pour l\'astreinte ?', infos.nom + (seule ? '' : ', répondez pour chaque semaine, puis enregistrez une seule fois.'));
+    $('semaines').textContent = '';
+    infos.semaines.forEach(function (s) {
+      $('semaines').appendChild(el('fieldset', {}, [
+        el('legend', { textContent: 'Semaine ' + periode(s) }),
+        el('p', { className: 'etat', textContent: s.reponse ? 'Réponse enregistrée : ' + libelle[s.reponse] : 'Pas encore de réponse' }),
+        el('div', { className: 'choix' }, [option(s, 'oui'), option(s, 'non')])
+      ]));
     });
+    $('formulaire').hidden = false;
+    compter();
   }
+  function termine() {
+    var repondues = infos.semaines.filter(function (s) { return s.reponse; });
+    var restantes = infos.semaines.length - repondues.length;
+    $('formulaire').hidden = true;
+    afficher(repondues.length > 1 ? 'Réponses enregistrées' : 'Réponse enregistrée',
+      (restantes ? 'Il reste ' + restantes + (restantes > 1 ? ' semaines' : ' semaine') + ' sans réponse. ' : '') +
+      'Vous pouvez changer d\'avis tant que la semaine n\'est pas publiée.');
+    $('bilan').textContent = '';
+    repondues.forEach(function (s) { $('bilan').appendChild(el('li', { textContent: 'Semaine ' + periode(s) + ' : ' + libelle[s.reponse] })); });
+    $('bilan').hidden = false;
+    $('modifier').textContent = restantes ? 'Compléter ou modifier' : 'Modifier mes réponses';
+    $('modifier').hidden = false;
+    $('titre').focus();
+  }
+  $('modifier').onclick = function () { erreur(''); demander(); $('titre').focus(); };
+  $('formulaire').onsubmit = function (e) {
+    e.preventDefault();
+    var envoi = {};
+    infos.semaines.forEach(function (s) { if (choix[s.id]) envoi[s.id] = choix[s.id]; });
+    erreur(''); $('enregistrer').disabled = true; $('enregistrer').textContent = 'Enregistrement…';
+    appeler({ j: code, reponses: envoi }).then(function (r) {
+      if (!r.ok) throw new Error(r.d.erreur);
+      infos = r.d;
+      if (!infos.semaines.some(function (s) { return s.reponse; })) demander(); else termine();
+      if (infos.refusees) erreur(infos.refusees > 1
+        ? infos.refusees + ' semaines ont été publiées entre-temps : vos réponses pour celles-ci n\'ont pas été prises en compte.'
+        : 'Une semaine a été publiée entre-temps : votre réponse pour celle-ci n\'a pas été prise en compte.');
+    }).catch(function () {
+      compter();
+      erreur('Rien n\'a été enregistré. Vérifiez votre connexion et réessayez : vos choix sont conservés.');
+    });
+  };
 
   appeler({ j: code }).then(function (r) {
     if (!r.ok) {
@@ -106,7 +162,12 @@
         ? afficher('Lien non valide', 'Ce lien est incomplet ou n\'est plus valide. Répondez depuis l\'application.')
         : Promise.reject();
     }
-    infos = r.d; demander();
+    infos = r.d;
+    infos.semaines.forEach(function (s) {
+      if (s.reponse) choix[s.id] = s.reponse;
+      if (bouton && s.id === infos.origine) choix[s.id] = bouton;
+    });
+    demander();
   }).catch(function () {
     afficher('Page indisponible', 'Vérifiez votre connexion, puis rechargez la page.');
   });
