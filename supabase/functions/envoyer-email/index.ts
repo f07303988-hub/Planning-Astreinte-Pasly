@@ -48,6 +48,11 @@ function reponse(corps: unknown, status = 200) {
 function dateLongue(iso: string): string {
   return new Date(iso + 'T12:00:00Z').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
 }
+// Échéance d'une réponse : la date limite, ou « dès que possible » si elle est passée
+// (les réponses restent ouvertes tant que la semaine n'est pas publiée).
+const aujourdhuiParis = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' }); // AAAA-MM-JJ
+const echeance = (limite: string, format: (iso: string) => string) =>
+  limite >= aujourdhuiParis() ? `avant le ${format(limite)}` : 'dès que possible';
 const dateCourte = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 function echapper(s: string): string {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
@@ -194,18 +199,12 @@ Deno.serve(async (req) => {
     if (!demandees.length || demandees.length > 60) return reponse({ erreur: 'Requête invalide.' }, 400);
     const { data: trouvees } = await sb.from('semaines').select('*').in('id', demandees).order('date_debut');
     if (!trouvees?.length) return reponse({ erreur: 'Semaine introuvable.' }, 404);
-    // Plusieurs semaines demandées : celles qui ne sont plus ouvertes, ou dont
-    // la date limite est dépassée (les agents ne peuvent plus y répondre :
-    // l'onglet « Mes disponibilités » ne les affiche plus), sont ignorées.
-    const aujourdhui = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' }); // AAAA-MM-JJ
-    const ouvertes = trouvees.filter(s => s.statut === 'ouverte' && s.date_limite_dispo >= aujourdhui);
+    // Semaines déjà publiées ou passées : ignorées. Une date limite dépassée
+    // n'empêche pas de répondre tant que la semaine n'est pas publiée.
+    const ouvertes = trouvees.filter(s => s.statut === 'ouverte' && s.date_fin >= aujourdhuiParis());
     if (!ouvertes.length) {
-      const expirees = trouvees.some(s => s.statut === 'ouverte');
-      return reponse({ erreur: expirees
-        ? (plusieurs ? 'La date limite de réponse est dépassée pour ces semaines : il n\'y a plus personne à relancer.'
-                     : 'La date limite de réponse est dépassée : il n\'y a plus personne à relancer pour cette semaine.')
-        : (plusieurs ? 'Aucune de ces semaines n\'est ouverte aux disponibilités.'
-                     : 'Cette semaine n\'est plus ouverte aux disponibilités.') }, 409);
+      return reponse({ erreur: plusieurs ? 'Aucune de ces semaines n\'est ouverte aux disponibilités.'
+                                         : 'Cette semaine n\'est plus ouverte aux disponibilités.' }, 409);
     }
     const [{ data: agents }, { data: dispos }] = await Promise.all([
       sb.from('agents').select('id, nom, email, role, actif, eligible_astreinte, categorie'),
@@ -223,12 +222,12 @@ Deno.serve(async (req) => {
       if (aFaire.length === 1) {
         const s = aFaire[0];
         messages.push({ agentId: a.id, email: a.email, nom: a.nom, sujet: 'Rappel — Déclarez votre disponibilité', lien: lienDispos(s.id),
-          texte: `Merci de déclarer votre disponibilité pour la semaine du ${dateLongue(s.date_debut)} au ${dateLongue(s.date_fin)}, avant le ${dateLongue(s.date_limite_dispo)}.` });
+          texte: `Merci de déclarer votre disponibilité pour la semaine du ${dateLongue(s.date_debut)} au ${dateLongue(s.date_fin)}, ${echeance(s.date_limite_dispo, dateLongue)}.` });
       } else {
         // Un seul email, toutes les semaines restant à déclarer.
         messages.push({ agentId: a.id, email: a.email, nom: a.nom, sujet: 'Rappel — Déclarez vos disponibilités', lien: lienDispos(aFaire[0].id),
           texte: `Merci de déclarer votre disponibilité pour les ${aFaire.length} semaines suivantes :`,
-          liste: aFaire.map(s => `du ${dateLongue(s.date_debut)} au ${dateLongue(s.date_fin)} — à déclarer avant le ${dateLongue(s.date_limite_dispo)}`) });
+          liste: aFaire.map(s => `du ${dateLongue(s.date_debut)} au ${dateLongue(s.date_fin)} — à déclarer ${echeance(s.date_limite_dispo, dateLongue)}`) });
       }
     }
   } else if (corps.action === 'essai') {
@@ -291,8 +290,8 @@ Deno.serve(async (req) => {
       return {
         agent_id: id, type: 'disponibilite_demandee',
         message: aFaire.length === 1
-          ? `🗓️ Disponibilité à déclarer : semaine du ${dateCourte(s.date_debut)} au ${dateCourte(s.date_fin)}, avant le ${dateCourte(s.date_limite_dispo)}.`
-          : `🗓️ Disponibilités à déclarer pour ${aFaire.length} semaines, à partir de celle du ${dateCourte(s.date_debut)}. Première date limite : ${dateCourte(limite)}.`,
+          ? `🗓️ Disponibilité à déclarer : semaine du ${dateCourte(s.date_debut)} au ${dateCourte(s.date_fin)}, ${echeance(s.date_limite_dispo, dateCourte)}.`
+          : `🗓️ Disponibilités à déclarer pour ${aFaire.length} semaines, à partir de celle du ${dateCourte(s.date_debut)}. Première réponse attendue ${echeance(limite, dateCourte)}.`,
         contexte: { tab: 'dispos', semaine_id: s.id }
       };
     });
@@ -308,7 +307,7 @@ Deno.serve(async (req) => {
     for (const m of messages) {
       const liens = (boutons.get(m.agentId ?? '') ?? []).map(s => ({ s, j: codes.get(s.id + '|' + m.agentId) }));
       if (liens.length && liens.every(x => x.j)) m.aFaire = liens.map(({ s, j }) => ({
-        libelle: `Du ${dateLongue(s.date_debut)} au ${dateLongue(s.date_fin)}, avant le ${dateLongue(s.date_limite_dispo)}`,
+        libelle: `Du ${dateLongue(s.date_debut)} au ${dateLongue(s.date_fin)}, ${echeance(s.date_limite_dispo, dateLongue)}`,
         oui: lienReponse(j!, 'oui'), non: lienReponse(j!, 'non')
       }));
     }

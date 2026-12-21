@@ -9,8 +9,9 @@
 // ouvrent d'elles-mêmes les liens reçus pour les contrôler.
 // Déployée sans vérification JWT : c'est le code secret (48 caractères
 // aléatoires, propre à une personne et à une semaine) qui protège l'accès.
-// Mêmes règles que l'onglet « Mes disponibilités » : semaine ouverte, date
-// limite non dépassée, agent actif et concerné par les astreintes.
+// Mêmes règles que l'onglet « Mes disponibilités » : réponse possible tant que
+// la semaine n'est ni publiée ni passée (la date limite n'est qu'indicative),
+// agent actif et concerné par les astreintes.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -55,7 +56,7 @@ Deno.serve(async (req) => {
   }
 
   const aujourdhui = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' });
-  const ouverte = semaine.statut === 'ouverte' && semaine.date_limite_dispo >= aujourdhui;
+  const ouverte = semaine.statut === 'ouverte' && semaine.date_fin >= aujourdhui;
   const infos = {
     nom: agent.nom, debut: semaine.date_debut, fin: semaine.date_fin, limite: semaine.date_limite_dispo,
     ouverte, reponse: dispo?.niveau ?? null
