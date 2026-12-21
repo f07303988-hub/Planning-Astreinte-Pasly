@@ -31,6 +31,11 @@
   legend{float:left;width:100%;padding:0;font-weight:600;color:#1B2A41;}
   .etat{clear:both;margin:0 0 10px;font-size:.92rem;color:#5C5546;}
   .choix{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+  .choix.trois{grid-template-columns:1fr;}
+  .jours{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px;padding:12px;background:#F6F2E8;border-radius:3px;}
+  .jours label{display:flex;align-items:center;gap:9px;min-height:44px;font-weight:600;cursor:pointer;}
+  .jours input{width:22px;height:22px;accent-color:#1B2A41;flex:none;}
+  .jours p{grid-column:1/-1;margin:0;font-size:.92rem;}
   .choix input{position:absolute;opacity:0;}
   .choix span{display:flex;align-items:center;justify-content:center;min-height:48px;padding:8px;border:2px solid #B9AF97;border-radius:3px;font-weight:600;cursor:pointer;}
   .choix label{position:relative;}
@@ -66,9 +71,9 @@
   // Le code est placé après « # » : il n'est pas transmis au serveur qui héberge la page.
   var p = new URLSearchParams(location.hash.slice(1));
   var code = p.get('j') || '';
-  var bouton = p.get('r') === 'oui' || p.get('r') === 'non' ? p.get('r') : null;  // bouton touché dans l'email
+  var bouton = ['oui', 'non', 'jours'].indexOf(p.get('r')) >= 0 ? p.get('r') : null;  // bouton touché dans l'email
   var $ = function (id) { return document.getElementById(id); };
-  var infos = null, choix = {};
+  var infos = null, choix = {}, jours = {};   // jours : dates cochées, semaine par semaine
   var libelle = { oui: 'disponible', non: 'indisponible' };
 
   function jour(iso, annee) {
@@ -76,6 +81,14 @@
     if (annee) o.year = 'numeric';
     return new Date(iso + 'T12:00:00Z').toLocaleDateString('fr-FR', o);
   }
+  function jourCourt(iso) { return new Date(iso + 'T12:00:00Z').toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }); }
+  function joursDe(s) {
+    var l = [], auj = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' });
+    for (var t = Date.parse(s.debut); t <= Date.parse(s.fin); t += 86400000) { var j = new Date(t).toISOString().slice(0, 10); if (j >= auj) l.push(j); }
+    return l;
+  }
+  function enClair(s) { return s.reponse === 'partiel' ? 'disponible ' + s.jours.map(jourCourt).join(', ') : libelle[s.reponse]; }
+  function complet(s) { return choix[s.id] && (choix[s.id] !== 'jours' || (jours[s.id] || []).length > 0); }
   function periode(s) { return 'du ' + jour(s.debut) + ' au ' + jour(s.fin, true); }
   function afficher(titre, texte) { $('titre').textContent = titre; $('texte').textContent = texte || ''; $('texte').hidden = !texte; }
   function erreur(t) { $('erreur').textContent = t || ''; $('erreur').hidden = !t; }
@@ -92,7 +105,7 @@
 
   function compter() {
     var total = infos.semaines.length;
-    var faits = infos.semaines.filter(function (s) { return choix[s.id]; }).length;
+    var faits = infos.semaines.filter(complet).length;
     $('reste').textContent = total === 1 ? '' : faits === total ? 'Toutes les semaines ont une réponse.'
       : (total - faits) + (total - faits > 1 ? ' semaines sans réponse.' : ' semaine sans réponse.') + ' Vous pourrez y revenir plus tard.';
     $('reste').hidden = total === 1;
@@ -101,8 +114,19 @@
   }
   function option(s, valeur) {
     var i = el('input', { type: 'radio', name: s.id, value: valeur, checked: choix[s.id] === valeur });
-    i.onchange = function () { choix[s.id] = valeur; erreur(''); compter(); };
-    return el('label', {}, [i, el('span', { textContent: valeur === 'oui' ? 'Disponible' : 'Indisponible' })]);
+    i.onchange = function () { choix[s.id] = valeur; var z = $('jours-' + s.id); if (z) z.hidden = valeur !== 'jours'; erreur(''); compter(); };
+    return el('label', {}, [i, el('span', { textContent: valeur === 'jours' ? 'Certains jours' : valeur === 'non' ? 'Indisponible' : s.partage ? 'Disponible toute la semaine' : 'Disponible' })]);
+  }
+  function cases(s) {
+    return el('div', { className: 'jours', id: 'jours-' + s.id, hidden: choix[s.id] !== 'jours' },
+      [el('p', { textContent: 'Cochez les jours possibles. La mairie fera ensuite la répartition.' })].concat(joursDe(s).map(function (j) {
+        var c = el('input', { type: 'checkbox', checked: (jours[s.id] || []).indexOf(j) >= 0 });
+        c.onchange = function () {
+          jours[s.id] = (jours[s.id] || []).filter(function (x) { return x !== j; }).concat(c.checked ? [j] : []).sort();
+          erreur(''); compter();
+        };
+        return el('label', {}, [c, el('span', { textContent: jourCourt(j) })]);
+      })));
   }
   function demander() {
     $('bilan').hidden = $('modifier').hidden = true;
@@ -116,9 +140,9 @@
     infos.semaines.forEach(function (s) {
       $('semaines').appendChild(el('fieldset', {}, [
         el('legend', { textContent: 'Semaine ' + periode(s) }),
-        el('p', { className: 'etat', textContent: s.reponse ? 'Réponse enregistrée : ' + libelle[s.reponse] : 'Pas encore de réponse' }),
-        el('div', { className: 'choix' }, [option(s, 'oui'), option(s, 'non')])
-      ]));
+        el('p', { className: 'etat', textContent: s.reponse ? 'Réponse enregistrée : ' + enClair(s) : 'Pas encore de réponse' }),
+        el('div', { className: s.partage ? 'choix trois' : 'choix' }, s.partage ? [option(s, 'oui'), option(s, 'jours'), option(s, 'non')] : [option(s, 'oui'), option(s, 'non')])
+      ].concat(s.partage ? [cases(s)] : [])));
     });
     $('formulaire').hidden = false;
     compter();
@@ -131,7 +155,7 @@
       (restantes ? 'Il reste ' + restantes + (restantes > 1 ? ' semaines' : ' semaine') + ' sans réponse. ' : '') +
       'Vous pouvez changer d\'avis tant que la semaine n\'est pas publiée.');
     $('bilan').textContent = '';
-    repondues.forEach(function (s) { $('bilan').appendChild(el('li', { textContent: 'Semaine ' + periode(s) + ' : ' + libelle[s.reponse] })); });
+    repondues.forEach(function (s) { $('bilan').appendChild(el('li', { textContent: 'Semaine ' + periode(s) + ' : ' + enClair(s) })); });
     $('bilan').hidden = false;
     $('modifier').textContent = restantes ? 'Compléter ou modifier' : 'Modifier mes réponses';
     $('modifier').hidden = false;
@@ -141,7 +165,7 @@
   $('formulaire').onsubmit = function (e) {
     e.preventDefault();
     var envoi = {};
-    infos.semaines.forEach(function (s) { if (choix[s.id]) envoi[s.id] = choix[s.id]; });
+    infos.semaines.forEach(function (s) { if (complet(s)) envoi[s.id] = choix[s.id] === 'jours' ? jours[s.id] : choix[s.id]; });
     erreur(''); $('enregistrer').disabled = true; $('enregistrer').textContent = 'Enregistrement…';
     appeler({ j: code, reponses: envoi }).then(function (r) {
       if (!r.ok) throw new Error(r.d.erreur);
@@ -164,8 +188,9 @@
     }
     infos = r.d;
     infos.semaines.forEach(function (s) {
-      if (s.reponse) choix[s.id] = s.reponse;
-      if (bouton && s.id === infos.origine) choix[s.id] = bouton;
+      jours[s.id] = (s.jours || []).slice();
+      if (s.reponse) choix[s.id] = s.reponse === 'partiel' ? (s.partage ? 'jours' : null) : s.reponse;
+      if (bouton && s.id === infos.origine && (bouton !== 'jours' || s.partage)) choix[s.id] = bouton;
     });
     demander();
   }).catch(function () {
