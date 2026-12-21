@@ -63,10 +63,11 @@ function echapper(s: string): string {
 const lienDispos = (semaineId: string) => `${APP_URL}?onglet=dispos&semaine=${encodeURIComponent(semaineId)}`;
 
 // ---------- Réponse directe depuis l'email ----------
-// Chaque semaine à déclarer porte deux liens, « Disponible » et « Indisponible »,
-// vers la page reponse.html : l'agent confirme d'un geste, sans se connecter.
-type SemaineAFaire = { libelle: string; oui: string; non: string };
-const lienReponse = (jeton: string, r: string) => `${APP_URL}reponse.html#j=${jeton}&r=${r}`;
+// Une semaine à déclarer : deux boutons, « Disponible » et « Indisponible ».
+// Plusieurs semaines : un seul bouton, vers la page reponse.html qui les
+// affiche toutes et les enregistre en une fois, sans se connecter.
+type SemaineAFaire = { libelle: string; jeton: string };
+const lienReponse = (jeton: string, r = '') => `${APP_URL}reponse.html#j=${jeton}${r ? '&r=' + r : ''}`;
 
 // Codes secrets, un par personne et par semaine (créés s'ils n'existent pas).
 // En cas d'erreur, renvoie une liste vide : l'email part alors avec le seul lien vers l'appli.
@@ -84,11 +85,17 @@ async function codesReponse(sb: any, paires: { semaine_id: string; agent_id: str
 function blocReponseHtml(semaines: SemaineAFaire[]): string {
   const b = (url: string, texte: string, fond: string, encre: string) =>
     `<a href="${echapper(url)}" style="display:inline-block;margin:6px 8px 6px 0;padding:12px 18px;border:2px solid #1B2A41;border-radius:3px;background:${fond};color:${encre};text-decoration:none;font-weight:bold">${texte}</a>`;
-  return semaines.map(s => `<p style="margin:18px 0 0">${semaines.length > 1 ? `<strong>${echapper(s.libelle)}</strong><br>` : ''}` +
-    b(s.oui, 'Disponible', '#1B2A41', '#FFFFFF') + b(s.non, 'Indisponible', '#FFFFFF', '#1B2A41') + '</p>').join('');
+  if (!semaines.length) return '';
+  const j = semaines[semaines.length - 1].jeton;       // le lien reste valable jusqu'à la dernière semaine
+  if (semaines.length === 1) {
+    return '<p>' + b(lienReponse(j, 'oui'), 'Disponible', '#1B2A41', '#FFFFFF') + b(lienReponse(j, 'non'), 'Indisponible', '#FFFFFF', '#1B2A41') + '</p>';
+  }
+  return `<ul>${semaines.map(s => `<li>${echapper(s.libelle)}</li>`).join('')}</ul>` +
+    '<p>' + b(lienReponse(j), `Répondre pour les ${semaines.length} semaines`, '#1B2A41', '#FFFFFF') + '</p>';
 }
-const blocReponseTexte = (semaines: SemaineAFaire[]) =>
-  semaines.map(s => `\n${s.libelle}\n  Disponible : ${s.oui}\n  Indisponible : ${s.non}\n`).join('');
+const blocReponseTexte = (semaines: SemaineAFaire[]) => !semaines.length ? '' : semaines.length === 1
+  ? `\nDisponible : ${lienReponse(semaines[0].jeton, 'oui')}\nIndisponible : ${lienReponse(semaines[0].jeton, 'non')}\n`
+  : semaines.map(s => `- ${s.libelle}\n`).join('') + `\nRépondre pour toutes ces semaines : ${lienReponse(semaines[semaines.length - 1].jeton)}\n`;
 
 // `liste` : lignes affichées en liste à puces sous le texte (relance groupée).
 // `aFaire` : semaines à déclarer, avec leurs boutons de réponse (remplacent la liste).
@@ -307,8 +314,7 @@ Deno.serve(async (req) => {
     for (const m of messages) {
       const liens = (boutons.get(m.agentId ?? '') ?? []).map(s => ({ s, j: codes.get(s.id + '|' + m.agentId) }));
       if (liens.length && liens.every(x => x.j)) m.aFaire = liens.map(({ s, j }) => ({
-        libelle: `Du ${dateLongue(s.date_debut)} au ${dateLongue(s.date_fin)}, ${echeance(s.date_limite_dispo, dateLongue)}`,
-        oui: lienReponse(j!, 'oui'), non: lienReponse(j!, 'non')
+        libelle: `Du ${dateLongue(s.date_debut)} au ${dateLongue(s.date_fin)}, ${echeance(s.date_limite_dispo, dateLongue)}`, jeton: j!
       }));
     }
   }
