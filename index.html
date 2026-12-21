@@ -200,6 +200,11 @@
   /* Ligne compacte (semaine déjà publiée) : tout sur une ligne, le bouton à droite. */
   .week-row.compacte{flex-wrap:nowrap;align-items:flex-start;padding:11px 0;}
   .week-row.compacte > div{flex:1;}
+  @media (max-width:640px){
+    .week-row.compacte{flex-wrap:wrap;}
+    .week-row.compacte > div{flex:1 1 100%;}
+    .week-row.compacte > div.no-print{flex:1 1 100% !important;justify-content:flex-start !important;margin-top:8px;}
+  }
   .week-row.compacte button.ghost{flex-shrink:0;padding:6px 12px;font-size:.8rem;}
   .week-titulaire{color:var(--ink);font-size:.9rem;font-weight:500;}
   .week-etat{color:#8a8272;font-size:.78rem;font-weight:400;white-space:nowrap;}
@@ -1203,7 +1208,7 @@ function astreinteActuelleHTML(semainesToutes, planByWeek, agentById, meId, remp
       ${agent
         ? `<div class="week-label" style="font-size:1.05rem;">${escapeHTML(agent.nom)} ${mine ? '<span class="pill publiee">Vous</span>' : ''}</div>
            ${agent.telephone ? `<div class="week-sub">📞 <a href="tel:${escapeHTML(agent.telephone.replace(/[^\d+]/g, ''))}">${escapeHTML(agent.telephone)}</a></div>` : ''}
-           ${remplacant ? `<div class="week-sub" style="color:var(--tuile);margin-top:4px;">Remplacement ponctuel aujourd'hui (titulaire habituel : ${escapeHTML(titulaire ? titulaire.nom : '—')})</div>` : ''}`
+           ${remplacant && remplacant.partage ? '<div class="week-sub" style="margin-top:4px;">Semaine partagée entre plusieurs élus</div>' : remplacant ? `<div class="week-sub" style="color:var(--tuile);margin-top:4px;">Remplacement ponctuel aujourd'hui (titulaire habituel : ${escapeHTML(titulaire ? titulaire.nom : '—')})</div>` : ''}`
         : '<div class="empty" style="padding:6px 0;">Non assigné</div>'}
     </div>`;
 }
@@ -1301,7 +1306,7 @@ function renderMonthCalendarHTML(semainesPubliees, planByWeek, agentById, meId, 
     const afficherNom = agent && (d === 1 || isoJourSemaine(date) === 1 || !agentVeille || agentVeille.id !== agent.id);
     const couleur = couleurDansMois(agent);
     const style = couleur ? `background:${couleur[0]};color:${couleur[1]};` : '';
-    const nomAffiche = agent ? (mine ? 'Vous' : nomCourt(agent)) + (remplacant ? '*' : '') : '';
+    const nomAffiche = agent ? (mine ? 'Vous' : nomCourt(agent)) + (remplacant && !remplacant.partage ? '*' : '') : '';
     const aujourdhui = iso === toISODate(new Date());
 
     cellsHTML += `<div class="cal-cell ${agent ? 'cal-astreinte cal-agent-teinte' : ''} ${mine ? 'cal-mine' : ''} ${aujourdhui ? 'cal-aujourdhui' : ''}" data-date="${iso}" style="${style}" title="${agent ? escapeHTML('Astreinte : ' + agent.nom) : ''}">
@@ -1331,9 +1336,18 @@ function renderMonthCalendarHTML(semainesPubliees, planByWeek, agentById, meId, 
         const p = planByWeek[s.id];
         const agent = p ? agentById[p.agent_id] : null;
         const c = couleurDansMois(agent);
+        // Semaine partagée : une ligne par élu, avec ses jours.
+        const partages = Object.entries(remplacantsParDate||{}).filter(([iso, a]) => a.partage && iso >= s.date_debut && iso <= s.date_fin);
+        if (partages.length && p) {
+          const lignes = Object.entries(remplacantsParDate).filter(([iso]) => iso >= s.date_debut && iso <= s.date_fin).map(([iso, a]) => ({ date: iso, agent_remplacant_id: a.id }));
+          return repartitionSemaine(s, p.agent_id, lignes).map(x => {
+            const cx = couleurDansMois(agentById[x.id]);
+            return `<span><i style="background:${cx ? cx[0] : '#CFDED2'};border:1px solid ${cx ? cx[1] : '#CFDED2'};"></i>${escapeHTML(suiteLabel(x))} — ${escapeHTML((agentById[x.id]||{nom:'—'}).nom)}</span>`;
+          }).join('');
+        }
         return `<span><i style="background:${c ? c[0] : '#CFDED2'};border:1px solid ${c ? c[1] : '#CFDED2'};"></i>${escapeHTML(weekLabel(s))} — ${agent ? escapeHTML(agent.nom) : 'non assigné'}</span>`;
       }).join('')}
-      ${Object.keys(remplacantsParDate||{}).some(iso => iso >= moisDebut && iso <= moisFin) ? '<span style="opacity:.7;">* remplacement ponctuel ce jour-là</span>' : ''}
+      ${Object.keys(remplacantsParDate||{}).some(iso => iso >= moisDebut && iso <= moisFin && !remplacantsParDate[iso].partage) ? '<span style="opacity:.7;">* remplacement ponctuel ce jour-là</span>' : ''}
       ${evenementsDuMois.flatMap(([iso, evs]) => evs.map(ev =>
         `<span><i style="background:${typeEvenementCouleur(ev.type)};"></i>${escapeHTML(formatDateFR(iso))} — ${typeApporteInfo(ev.type, ev.intitule) ? escapeHTML(typeEvenementLabel(ev.type)) + ' : ' : ''}${escapeHTML(ev.intitule)}${ev.agents.length ? ' (' + ev.agents.map(escapeHTML).join(', ') + ')' : ''}</span>`
       )).join('')}
@@ -1487,12 +1501,30 @@ async function fetchAgentsAvecInactifs(){
 // partir des remplacements ponctuels ACCEPTÉS. Utilisée pour substituer
 // le nom affiché un jour précis, sans jamais toucher à `planning` ni au
 // titulaire officiel de la semaine.
+// Répartition d'une semaine partagée (ou avec remplacements) : suites de jours
+// assurées par le même agent. `remplacements` : lignes acceptées de la semaine.
+function repartitionSemaine(s, titulaireId, remplacements){
+  const parJour = Object.fromEntries((remplacements||[]).map(r => [r.date, r.agent_remplacant_id]));
+  const suites = [];
+  for (const d = new Date(s.date_debut + 'T12:00:00'); toISODate(d) <= s.date_fin; d.setDate(d.getDate() + 1)) {
+    const iso = toISODate(d), id = parJour[iso] || titulaireId, derniere = suites[suites.length - 1];
+    if (derniere && derniere.id === id) derniere.fin = iso; else suites.push({ id, debut: iso, fin: iso });
+  }
+  return suites;
+}
+const jourCourtFR = iso => new Date(iso + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
+const suiteLabel = x => x.debut === x.fin ? jourCourtFR(x.debut) : jourCourtFR(x.debut) + ' → ' + jourCourtFR(x.fin);
+function repartitionHTML(s, titulaireId, remplacements, agentById, avecTelephone){
+  if (!(remplacements||[]).length) return '';
+  return `<ul class="week-sub" style="margin:4px 0 0;padding-left:18px;">` + repartitionSemaine(s, titulaireId, remplacements).map(x =>
+    `<li><strong>${escapeHTML((agentById[x.id]||{nom:'—'}).nom)}</strong> : ${escapeHTML(suiteLabel(x))}${avecTelephone && agentById[x.id] && agentById[x.id].telephone ? ' · ' + escapeHTML(agentById[x.id].telephone) : ''}</li>`).join('') + '</ul>';
+}
 async function fetchRemplacantsParDate(agentsAvecInactifs){
   const { data, error } = await sb.from('remplacements_jour').select('*').eq('statut', 'acceptee');
   if (error) return {};
   const agentByIdLocal = Object.fromEntries((agentsAvecInactifs||[]).map(a => [a.id, a]));
   const map = {};
-  (data||[]).forEach(r => { if (agentByIdLocal[r.agent_remplacant_id]) map[r.date] = agentByIdLocal[r.agent_remplacant_id]; });
+  (data||[]).forEach(r => { if (agentByIdLocal[r.agent_remplacant_id]) map[r.date] = { ...agentByIdLocal[r.agent_remplacant_id], partage: r.partage === true }; });
   return map;
 }
 // Événements (mariages, baptêmes...) regroupés par date, avec le nom des
@@ -2636,6 +2668,8 @@ async function renderDispos(view){
       sb.from('disponibilites').select('*').eq('agent_id', state.agent.id),
       sb.from('planning').select('*, semaines(*)').eq('agent_id', state.agent.id)
     ]);
+    const { data: mesRemplacements } = await sb.from('remplacements_jour').select('date, semaine_id, partage, agent_demandeur_id, agent_remplacant_id')
+      .eq('statut', 'acceptee').gte('date', today);
     if (e1) { view.innerHTML = '<div class="card"><div class="empty">Erreur de chargement des semaines.</div></div>'; return; }
     semaines = sem;
     if (e2) { view.innerHTML = '<div class="card"><div class="empty">Erreur de chargement de vos disponibilités.</div></div>'; return; }
@@ -2646,9 +2680,14 @@ async function renderDispos(view){
     const prochaines = (mesAstreintes||[])
       .filter(p => p.semaines && p.semaines.date_fin >= today)
       .sort((a,b) => a.semaines.date_debut < b.semaines.date_debut ? -1 : 1);
+    // Jours assurés dans la semaine d'un autre titulaire (partage ou remplacement).
+    const joursIsoles = (mesRemplacements||[]).filter(r => r.agent_remplacant_id === state.agent.id).map(r => r.date).sort();
+    const joursHTML = joursIsoles.length ? `<div class="card"><h3 style="margin-bottom:4px;"><span class="pill" style="background:${ASTREINTE_ROSTER_COULEUR};color:var(--white);margin-right:6px;">Astreinte</span>Vos jours</h3><div class="week-label">${joursIsoles.map(j => escapeHTML(jourCourtFR(j))).join(', ')}</div></div>` : '';
+    const partageProchaine = prochaines.length ? (mesRemplacements||[]).filter(r => r.semaine_id === prochaines[0].semaine_id) : [];
     prochaineHTML = prochaines.length
-      ? `<div class="card"><h3 style="margin-bottom:4px;"><span class="pill" style="background:${ASTREINTE_ROSTER_COULEUR};color:var(--white);margin-right:6px;">Astreinte</span>Votre prochaine</h3><div class="week-label">${escapeHTML(weekLabel(prochaines[0].semaines))}</div></div>`
+      ? `<div class="card"><h3 style="margin-bottom:4px;"><span class="pill" style="background:${ASTREINTE_ROSTER_COULEUR};color:var(--white);margin-right:6px;">Astreinte</span>Votre prochaine</h3><div class="week-label">${escapeHTML(weekLabel(prochaines[0].semaines))}</div>${partageProchaine.some(r => r.partage) ? '<div class="week-sub">Vos jours : ' + escapeHTML(repartitionSemaine(prochaines[0].semaines, state.agent.id, partageProchaine).filter(x => x.id === state.agent.id).map(suiteLabel).join(', ')) + '</div>' : ''}</div>`
       : '';
+    prochaineHTML += joursHTML;
 
     dispoHTML = (!semaines || semaines.length === 0)
       ? '<div class="card"><div class="empty">Aucune semaine ouverte à la déclaration pour le moment.</div></div>'
@@ -2830,7 +2869,10 @@ async function renderPlanningAgent(view){
     const mine = agent && agent.id === state.agent.id;
     const autres = agents.filter(a => a.id !== state.agent.id && a.eligible_astreinte !== false && a.role !== 'lecteur');
     const remplacementsSemaine = (remplacementsParSemaine[s.id] || []).slice().sort((a,b) => a.date < b.date ? -1 : 1);
-    const exceptionsHTML = remplacementsSemaine.length
+    const partagee = remplacementsSemaine.some(r => r.partage);
+    const mesJours = !mine && remplacementsSemaine.some(r => r.agent_remplacant_id === state.agent.id);
+    const exceptionsHTML = partagee ? repartitionHTML(s, p && p.agent_id, remplacementsSemaine, agentById, true)
+      : remplacementsSemaine.length
       ? `<div class="week-sub" style="color:var(--tuile);margin-top:2px;">` +
         remplacementsSemaine.map(r => `Exception le ${escapeHTML(formatDateFR(r.date))} : ${escapeHTML((agentById[r.agent_remplacant_id]||{nom:'—'}).nom)}`).join(' · ') +
         `</div>` : '';
@@ -2844,14 +2886,14 @@ async function renderPlanningAgent(view){
     return `
     <div class="week-row" data-semaine-row="${escapeHTML(s.id)}">
       <div>
-        <div class="week-label">${escapeHTML(weekLabel(s))} ${mine ? '<span class="pill publiee">Vous</span>' : ''}</div>
-        <div class="week-sub">${agent ? escapeHTML(agent.nom) + ' · ' + escapeHTML(agent.telephone||'') : 'Non assigné'}</div>
+        <div class="week-label">${escapeHTML(weekLabel(s))} ${mine || mesJours ? `<span class="pill publiee">${partagee || mesJours ? 'Vous, en partie' : 'Vous'}</span>` : ''}</div>
+        <div class="week-sub">${partagee ? 'Semaine partagée' : agent ? escapeHTML(agent.nom) + ' · ' + escapeHTML(agent.telephone||'') : 'Non assigné'}</div>
         ${exceptionsHTML}
         ${evenementsHTML}
       </div>
       ${mine ? `
         <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end;" data-semaine="${escapeHTML(s.id)}">
-          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <div style="display:${partagee ? 'none' : 'flex'};gap:6px;flex-wrap:wrap;align-items:center;">
             <select data-role="echange-cible">
               <option value="">Échanger toute la semaine avec…</option>
               <option value="__ouvert__">Ouvert à tous (pas de préférence)</option>
@@ -2939,7 +2981,11 @@ async function renderEchangesAgent(view){
   // logique ici.
   const { data: echanges, error } = await sb.from('echanges').select('*, semaines(*)').order('created_at', { ascending:false });
   if (error) { view.innerHTML = '<div class="card"><div class="empty">Erreur de chargement des échanges.</div></div>'; return; }
-  const { data: remplacements } = await sb.from('remplacements_jour').select('*, semaines(*)').order('created_at', { ascending:false });
+  const { data: remplacementsVisibles } = await sb.from('remplacements_jour').select('*, semaines(*)').order('created_at', { ascending:false });
+  // Les remplacements acceptés des autres sont lisibles (planning), mais ne
+  // sont pas des demandes qui me concernent ; un partage n'est pas une demande.
+  const remplacements = (remplacementsVisibles||[]).filter(r => !r.partage &&
+    (r.agent_demandeur_id === state.agent.id || r.agent_remplacant_id === state.agent.id || (!r.agent_remplacant_id && r.statut === 'attente')));
   const agents = await fetchAgentsAvecInactifs();
   const agentById = Object.fromEntries(agents.map(a => [a.id, a]));
   const jePeuxPrendre = state.agent.eligible_astreinte !== false && state.agent.role !== 'lecteur';
@@ -3077,6 +3123,9 @@ async function renderPlanningAdmin(view){
     fetchEvenementsParDate(agentsTous),
     fetchPlanningAgentsParDate(agentsCommunauxCal)
   ]);
+  const { data: remplacementsAcceptes } = await sb.from('remplacements_jour').select('*').eq('statut', 'acceptee');
+  const remplacementsParSemaine = {};
+  (remplacementsAcceptes||[]).forEach(r => { (remplacementsParSemaine[r.semaine_id] ||= []).push(r); });
 
   const resumeHTML = astreinteActuelleHTML(semainesToutes, planByWeek, agentByIdTous, state.agent.id, remplacantsParDate);
 
@@ -3147,10 +3196,12 @@ async function renderPlanningAdmin(view){
       <div class="week-row compacte" data-semaine-row="${escapeHTML(s.id)}">
         <div>
           <div class="week-label">${escapeHTML(weekLabel(s))}</div>
-          <div class="week-titulaire">${agentAssigne ? escapeHTML(agentAssigne.nom) : '(non assigné)'} <span class="week-etat">· ${escapeHTML(statutSemaineLabel(s.statut))}</span></div>
+          <div class="week-titulaire">${(remplacementsParSemaine[s.id]||[]).some(r => r.partage) ? 'Semaine partagée' : agentAssigne ? escapeHTML(agentAssigne.nom) : '(non assigné)'} <span class="week-etat">· ${escapeHTML(statutSemaineLabel(s.statut))}</span></div>
+          ${repartitionHTML(s, p && p.agent_id, remplacementsParSemaine[s.id], agentByIdTous)}
           ${evenementsHTML}
         </div>
         ${s.date_fin >= today ? `<div style="display:flex;gap:6px;align-items:center;justify-content:flex-end;flex-wrap:wrap;flex:0 1 auto;" class="no-print">
+          <button class="ghost" data-role="partager" data-semaine="${escapeHTML(s.id)}" title="Répartir les jours entre plusieurs élus">Partager</button>
           <button class="ghost" data-role="changer" data-semaine="${escapeHTML(s.id)}" title="Désigner un autre agent pour cette semaine déjà publiée">Changer</button>
           <button class="ghost" data-role="rappel" data-semaine="${escapeHTML(s.id)}" title="Renvoyer l'email de désignation à l'agent">Rappel</button>
         </div>` : ''}
@@ -3170,6 +3221,7 @@ async function renderPlanningAdmin(view){
             ${options}
           </select>
           ${p && p.verrouille ? `<button class="ghost" data-role="deverrouiller" data-semaine="${escapeHTML(s.id)}" title="Choix fait à la main, gardé par la génération. Toucher pour laisser la génération le recalculer.">🔒 Choix manuel</button>` : ''}
+          <button class="ghost" data-role="partager" data-semaine="${escapeHTML(s.id)}" title="Répartir les jours entre plusieurs élus">Partager</button>
           <button class="ghost" data-role="publier" data-semaine="${escapeHTML(s.id)}">Publier</button>
         </div>
       </div>`;
@@ -3354,6 +3406,81 @@ async function renderPlanningAdmin(view){
     });
   });
 
+  // Partager une semaine entre plusieurs élus, jour par jour (publiée ou non).
+  // Choisir un élu remplit aussi les jours suivants : deux choix suffisent
+  // pour couper une semaine en deux.
+  view.querySelectorAll('[data-role=partager]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const semaineId = btn.dataset.semaine;
+      const s = semainesToutes.find(x => x.id === semaineId);
+      if (!s) return;
+      const p = planByWeek[semaineId];
+      const dejaPubliee = s.statut === 'publiee';
+      const acceptes = dejaPubliee ? (remplacementsParSemaine[semaineId] || []) : [];
+      const dejaPartagee = acceptes.some(r => r.partage);
+      const niveaux = Object.fromEntries((dispoBySemaine[semaineId] || []).map(d => [d.agent_id, d.niveau]));
+      const rang = a => niveaux[a.id] === 'non' ? 2 : niveaux[a.id] ? 0 : 1;
+      const groupes = ['Déclarés disponibles', 'Sans réponse', 'Déclarés indisponibles'];
+      const jours = [];
+      for (const d = new Date(s.date_debut + 'T12:00:00'); toISODate(d) <= s.date_fin; d.setDate(d.getDate() + 1)) jours.push(toISODate(d));
+      const actuel = {};
+      repartitionSemaine(s, p ? p.agent_id : '', acceptes).forEach(x => jours.forEach(j => { if (j >= x.debut && j <= x.fin) actuel[j] = x.id || ''; }));
+      const options = choisi => '<option value="">— choisir —</option>' + groupes.map((g, i) => {
+        const liste = eligibles.filter(a => rang(a) === i);
+        return liste.length ? `<optgroup label="${g}">${liste.map(a => `<option value="${escapeHTML(a.id)}" ${a.id === choisi ? 'selected' : ''}>${escapeHTML(a.nom)}</option>`).join('')}</optgroup>` : '';
+      }).join('') + (choisi && !eligibles.some(a => a.id === choisi) ? `<option value="${escapeHTML(choisi)}" selected>${escapeHTML((agentByIdTous[choisi]||{nom:'—'}).nom)}</option>` : '');
+      openModal(`
+        <h3>Partager la semaine</h3>
+        <div class="week-sub" style="margin-bottom:10px;">${escapeHTML(weekLabel(s))}. Choisir un élu remplit aussi les jours suivants.</div>
+        ${jours.map(j => `<div style="display:grid;grid-template-columns:104px 1fr;gap:8px;align-items:center;margin-bottom:6px;">
+          <label for="partage-${j}" style="margin:0;">${escapeHTML(jourCourtFR(j))}</label>
+          <select id="partage-${j}" data-partage="${j}" style="width:100%;margin:0;" ${j < today && dejaPubliee ? 'disabled' : ''}>${options(actuel[j])}</select>
+        </div>`).join('')}
+        <div class="week-sub" id="partage-bilan" aria-live="polite" style="margin-top:10px;"></div>
+        <div class="msg" id="modal-msg"></div>
+        <div class="modal-actions">
+          <button class="ghost" id="modal-cancel">Annuler</button>
+          <button class="primary" id="partage-valider">${dejaPubliee ? 'Enregistrer le partage' : 'Partager et publier'}</button>
+        </div>
+      `);
+      const champs = [...document.querySelectorAll('[data-partage]')];
+      const nomDe = id => (agentByIdTous[id] || { nom: '—' }).nom;
+      const bilan = () => {
+        const n = {};
+        champs.forEach(c => { if (c.value) n[c.value] = (n[c.value] || 0) + 1; });
+        document.getElementById('partage-bilan').textContent = Object.entries(n).map(([id, k]) => nomDe(id) + ' : ' + k + (k > 1 ? ' jours' : ' jour')).join(' · ');
+      };
+      champs.forEach((c, i) => {
+        c.dataset.avant = c.value;
+        c.addEventListener('change', () => {
+          const avant = c.dataset.avant;
+          for (let k = i + 1; k < champs.length && champs[k].value === avant; k++) { champs[k].value = c.value; champs[k].dataset.avant = c.value; }
+          c.dataset.avant = c.value;
+          document.getElementById('modal-msg').textContent = '';
+          bilan();
+        });
+      });
+      bilan();
+      document.getElementById('modal-cancel').addEventListener('click', closeModal);
+      document.getElementById('partage-valider').addEventListener('click', async (e) => {
+        const mmsg = document.getElementById('modal-msg');
+        const erreur = t => { mmsg.textContent = t; mmsg.className = 'msg err'; };
+        if (champs.some(c => !c.value)) return erreur('Choisissez un élu pour chaque jour.');
+        if (new Set(champs.map(c => c.value)).size < 2 && !dejaPartagee) return erreur('Choisissez au moins deux élus. Pour un seul élu, utilisez « ' + (dejaPubliee ? 'Changer' : 'Publier') + ' ».');
+        const repartition = Object.fromEntries(champs.map(c => [c.dataset.partage, c.value]));
+        await withLoading(e.currentTarget, 'Enregistrement…', async () => {
+          const { data, error } = await sb.rpc('partager_semaine', { p_semaine_id: semaineId, p_jours: repartition });
+          if (error) { erreur('Partage impossible : ' + error.message); return; }
+          const emailResult = await envoyerEmailServeur('publication', { semaine_id: semaineId });
+          closeModal();
+          const ok = emailResult.ok && emailResult.envoyes >= data.nb_elus;
+          showToast((data.nb_elus > 1 ? 'Semaine partagée et publiée : ' : 'Semaine publiée : ') + data.noms + (ok ? '. Chacun reçoit ses jours par email.' : '. Attention : tous les emails n\'ont pas pu être envoyés.'), ok ? 'success' : 'error');
+          renderView();
+        });
+      });
+    });
+  });
+
   view.querySelectorAll('[data-role=rappel]').forEach(btn => {
     btn.addEventListener('click', async (e) => {
       const semaineId = btn.dataset.semaine;
@@ -3364,7 +3491,7 @@ async function renderPlanningAdmin(view){
       await withLoading(e.currentTarget, 'Envoi…', async () => {
         const result = await envoyerEmailServeur('publication', { semaine_id: semaineId });
         const ok = result.ok && result.envoyes > 0;
-        showToast(ok ? 'Rappel envoyé à ' + agent.nom + '.' : 'Échec de l\'envoi du rappel' + (result.erreur ? ' (' + result.erreur + ')' : '') + '.', ok ? 'success' : 'error');
+        showToast(ok ? 'Rappel envoyé' + (result.envoyes > 1 ? ' aux ' + result.envoyes + ' élus de la semaine.' : ' à ' + agent.nom + '.') : 'Échec de l\'envoi du rappel' + (result.erreur ? ' (' + result.erreur + ')' : '') + '.', ok ? 'success' : 'error');
       });
     });
   });
@@ -3745,7 +3872,8 @@ function afficherEquite(agents, plannings, remplacements){
 async function renderEchangesAdmin(view){
   const { data: echanges, error } = await sb.from('echanges').select('*, semaines(*)').order('created_at', { ascending:false });
   if (error) { view.innerHTML = '<div class="card"><div class="empty">Erreur de chargement des échanges.</div></div>'; return; }
-  const { data: remplacements } = await sb.from('remplacements_jour').select('*, semaines(*)').order('created_at', { ascending:false });
+  const { data: remplacementsVisibles } = await sb.from('remplacements_jour').select('*, semaines(*)').order('created_at', { ascending:false });
+  const remplacements = (remplacementsVisibles||[]).filter(r => !r.partage);   // un partage de semaine n'est pas une demande
   const agents = await fetchAgentsAvecInactifs();
   const agentById = Object.fromEntries(agents.map(a => [a.id, a]));
 

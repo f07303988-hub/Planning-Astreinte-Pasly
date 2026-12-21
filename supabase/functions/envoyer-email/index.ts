@@ -1,7 +1,8 @@
 // Edge Function « envoyer-email » — Planning Astreinte Pasly
 //
 // Emails déclenchés depuis l'appli (remplace EmailJS) :
-//   { action: 'publication', semaine_id }  → agent désigné de la semaine (admin)
+//   { action: 'publication', semaine_id }  → agent désigné de la semaine (admin) ; si elle est partagée
+//                                            ou comporte des remplacements, chacun reçoit ses jours
 //   { action: 'relance',     semaine_id }  → agents éligibles n'ayant pas répondu (admin) ;
 //   { action: 'relance',     semaine_ids } → idem pour plusieurs semaines d'un coup : chaque agent
 //                                            reçoit UN SEUL email listant les semaines qu'il lui
@@ -47,6 +48,20 @@ function reponse(corps: unknown, status = 200) {
 
 function dateLongue(iso: string): string {
   return new Date(iso + 'T12:00:00Z').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+}
+// Suites de jours en toutes lettres : « du lundi 28 décembre au jeudi 31 décembre, le samedi 2 janvier ».
+function joursEnClair(jours: string[]): string {
+  const suites: string[][] = [];
+  for (const j of [...jours].sort()) {
+    const s = suites[suites.length - 1];
+    if (s && (Date.parse(j) - Date.parse(s[s.length - 1])) === 86400000) s.push(j); else suites.push([j]);
+  }
+  return suites.map(s => s.length === 1 ? `le ${dateLongue(s[0])}` : `du ${dateLongue(s[0])} au ${dateLongue(s[s.length - 1])}`).join(', ');
+}
+function joursEntre(debut: string, fin: string): string[] {
+  const l: string[] = [];
+  for (let t = Date.parse(debut); t <= Date.parse(fin); t += 86400000) l.push(new Date(t).toISOString().slice(0, 10));
+  return l;
 }
 // Échéance d'une réponse : la date limite, ou « dès que possible » si elle est passée
 // (les réponses restent ouvertes tant que la semaine n'est pas publiée).
@@ -196,8 +211,27 @@ Deno.serve(async (req) => {
     const { data: a } = p ? await sb.from('agents').select('nom, email, actif').eq('id', p.agent_id).maybeSingle() : { data: null };
     if (!a || !a.actif || !a.email) return reponse({ erreur: 'Aucun agent joignable pour cette semaine.' }, 409);
     cibles = [s.id];
-    messages.push({ email: a.email, nom: a.nom, sujet: 'Vous êtes d\'astreinte',
-      texte: `Vous êtes désigné(e) d'astreinte pour la semaine du ${dateLongue(s.date_debut)} au ${dateLongue(s.date_fin)}.` });
+    const { data: rempl } = await sb.from('remplacements_jour').select('date, agent_remplacant_id').eq('semaine_id', s.id).eq('statut', 'acceptee');
+    if (!rempl?.length) {
+      messages.push({ email: a.email, nom: a.nom, sujet: 'Vous êtes d\'astreinte',
+        texte: `Vous êtes désigné(e) d'astreinte pour la semaine du ${dateLongue(s.date_debut)} au ${dateLongue(s.date_fin)}.` });
+    } else {
+      const parJour = new Map(rempl.map(r => [r.date, r.agent_remplacant_id]));
+      const joursDe = new Map<string, string[]>();
+      for (const j of joursEntre(s.date_debut, s.date_fin)) {
+        const id = parJour.get(j) ?? p!.agent_id;
+        joursDe.set(id, [...(joursDe.get(id) ?? []), j]);
+      }
+      const { data: elus } = await sb.from('agents').select('id, nom, email, actif').in('id', [...joursDe.keys()]);
+      const nomDe = new Map((elus ?? []).map(e => [e.id, e.nom]));
+      for (const e of elus ?? []) {
+        const jours = joursDe.get(e.id)!;
+        if (!e.actif || !e.email || jours[jours.length - 1] < aujourdhuiParis()) continue;
+        messages.push({ email: e.email, nom: e.nom, sujet: 'Vous êtes d\'astreinte (semaine partagée)',
+          texte: `Vous êtes d'astreinte ${joursEnClair(jours)}. Répartition de la semaine :`,
+          liste: [...joursDe].map(([id, l]) => `${nomDe.get(id) ?? 'Un élu'} : ${joursEnClair(l)}`) });
+      }
+    }
 
   } else if (corps.action === 'relance') {
     if (!estAdmin) return reponse({ erreur: 'Réservé aux administrateurs.' }, 403);
