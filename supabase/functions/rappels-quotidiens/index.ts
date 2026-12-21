@@ -108,6 +108,7 @@ async function envoyer(to: { email: string; nom: string }, sujet: string, texte:
     headers: { 'api-key': BREVO_API_KEY, 'Content-Type': 'application/json', 'Accept': 'application/json' },
     body: JSON.stringify({
       sender: { name: SENDER_NAME, email: SENDER_EMAIL },
+      replyTo: { name: SENDER_NAME, email: SENDER_EMAIL },   // sinon « Répondre » écrit à l'adresse technique de Brevo
       to: [{ email: to.email, name: to.nom }],
       subject: sujet,
       htmlContent: html,
