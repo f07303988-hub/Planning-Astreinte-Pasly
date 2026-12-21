@@ -92,7 +92,7 @@ Deno.serve(async (req) => {
   const [{ data: mesSemaines }, { data: rempl }, { data: liens }, { data: absences }, { data: agents }] = await Promise.all([
     sb.from('planning').select('semaine_id, semaines!inner(id, date_debut, date_fin, statut)')
       .eq('agent_id', moi.id).eq('semaines.statut', 'publiee').gte('semaines.date_fin', depuisIso),
-    sb.from('remplacements_jour').select('id, date, agent_demandeur_id, agent_remplacant_id')
+    sb.from('remplacements_jour').select('id, date, semaine_id, partage, agent_demandeur_id, agent_remplacant_id')
       .eq('statut', 'acceptee').gte('date', depuisIso)
       .or(`agent_demandeur_id.eq.${moi.id},agent_remplacant_id.eq.${moi.id}`),
     sb.from('evenements_agents').select('evenements!inner(id, type, date, heure, heure_fin, intitule, lieu, description)')
@@ -104,15 +104,36 @@ Deno.serve(async (req) => {
   const absent = new Set((absences ?? []).map(a => a.evenement_id));
 
   const evts: Evt[] = [];
+  // Semaine partagée : seulement mes jours, regroupés quand ils se suivent.
+  const partages = (rempl ?? []).filter(r => r.partage);
+  const mesJours = (jours: string[], semaineId: string) => {
+    let i = 0;
+    while (i < jours.length) {
+      let k = i; while (k + 1 < jours.length && jours[k + 1] === lendemain(jours[k])) k++;
+      evts.push({ uid: `partage-${semaineId}-${jours[i]}`, titre: 'Astreinte Pasly', journee: true, rappelVeille: true,
+        debut: dateIcs(jours[i]), fin: dateIcs(lendemain(jours[k])), description: 'Vos jours d\'astreinte (semaine partagée).' });
+      i = k + 1;
+    }
+  };
+  for (const id of new Set(partages.filter(r => r.agent_remplacant_id === moi.id).map(r => r.semaine_id))) {
+    mesJours(partages.filter(r => r.semaine_id === id && r.agent_remplacant_id === moi.id).map(r => r.date).sort(), id);
+  }
   for (const p of mesSemaines ?? []) {
     const s = (p as any).semaines;
+    const pris = new Set((rempl ?? []).filter(r => r.semaine_id === s.id && r.agent_demandeur_id === moi.id).map(r => r.date));
+    if (partages.some(r => r.semaine_id === s.id)) {
+      const jours: string[] = [];
+      for (let j = s.date_debut; j <= s.date_fin; j = lendemain(j)) if (!pris.has(j)) jours.push(j);
+      mesJours(jours, s.id);
+      continue;
+    }
     evts.push({
       uid: `astreinte-${s.id}`, titre: 'Astreinte Pasly', journee: true,
       debut: dateIcs(s.date_debut), fin: dateIcs(lendemain(s.date_fin)), rappelVeille: true,
       description: 'Semaine d\'astreinte de la commune de Pasly.'
     });
   }
-  for (const r of rempl ?? []) {
+  for (const r of (rempl ?? []).filter(r => !r.partage)) {
     const jeRemplace = r.agent_remplacant_id === moi.id;
     evts.push({
       uid: `remplacement-${r.id}`, journee: true, rappelVeille: jeRemplace,

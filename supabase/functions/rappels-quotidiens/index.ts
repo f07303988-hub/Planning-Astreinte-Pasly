@@ -4,7 +4,8 @@
 //   1. aux élus désignés, un rappel la veille (ou le jour même) d'un événement,
 //      sauf à ceux qui ont répondu « absent » ;
 //   2. à l'agent désigné, un rappel 48 h avant le début de son astreinte,
-//      et au remplaçant d'un jour, la veille de son remplacement ;
+//      et au remplaçant (ou à l'élu d'une semaine partagée), la veille de ses
+//      jours — un seul rappel pour des jours qui se suivent ;
 //   3. aux admins, une alerte quand une semaine approche sans être publiée :
 //      15 jours avant, puis 7 jours, 3 jours et la veille tant que rien n'est
 //      publié, avec la liste des élus disponibles et de ceux sans réponse
@@ -51,6 +52,20 @@ function dateLongue(iso: string): string {
   return new Date(iso + 'T12:00:00Z').toLocaleDateString('fr-FR', {
     weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC'
   });
+}
+// Suites de jours en toutes lettres : « du lundi 28 décembre au jeudi 31 décembre, le samedi 2 janvier ».
+function joursEnClair(jours: string[]): string {
+  const suites: string[][] = [];
+  for (const j of [...jours].sort()) {
+    const s = suites[suites.length - 1];
+    if (s && (Date.parse(j) - Date.parse(s[s.length - 1])) === 86400000) s.push(j); else suites.push([j]);
+  }
+  return suites.map(s => s.length === 1 ? `le ${dateLongue(s[0])}` : `du ${dateLongue(s[0])} au ${dateLongue(s[s.length - 1])}`).join(', ');
+}
+function joursEntre(debut: string, fin: string): string[] {
+  const l: string[] = [];
+  for (let t = Date.parse(debut); t <= Date.parse(fin); t += 86400000) l.push(new Date(t).toISOString().slice(0, 10));
+  return l;
 }
 function echapper(s: string): string {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
@@ -255,15 +270,20 @@ Deno.serve(async (req) => {
   if (semainesProches?.length) {
     const { data: plannings } = await sb.from('planning').select('semaine_id, agent_id')
       .in('semaine_id', semainesProches.map(s => s.id));
+    const { data: joursPris } = await sb.from('remplacements_jour').select('semaine_id, date')
+      .in('semaine_id', semainesProches.map(s => s.id)).eq('statut', 'acceptee');
     for (const s of semainesProches) {
+      const pris = new Set((joursPris ?? []).filter(r => r.semaine_id === s.id).map(r => r.date));
+      const siens = joursEntre(s.date_debut, s.date_fin).filter(j => !pris.has(j));
       const p = (plannings ?? []).find(p => p.semaine_id === s.id);
       const a = p && agentById[p.agent_id];
-      const lot = (a && a.actif && a.email) ? [{
+      const lot = (a && a.actif && a.email && siens.length) ? [{
         type: 'astreinte', email: a.email, nom: a.nom,
         cle: `astreinte|${s.id}|${s.date_debut}|${a.id}`, agentId: a.id,
         contexte: { tab: 'planning', semaine_id: s.id },
         sujet: 'Rappel — Votre astreinte débute bientôt',
-        texte: `Votre astreinte débute le ${dateLongue(s.date_debut)} et se termine le ${dateLongue(s.date_fin)}.`
+        texte: pris.size ? `Vous êtes d'astreinte ${joursEnClair(siens)}. Les autres jours de la semaine sont assurés par un autre élu.`
+          : `Votre astreinte débute le ${dateLongue(s.date_debut)} et se termine le ${dateLongue(s.date_fin)}.`
       }] : [];
       if (await traiter(lot) && !test) await sb.from('semaines').update({ rappel_48h_envoye: true }).eq('id', s.id);
     }
@@ -271,8 +291,18 @@ Deno.serve(async (req) => {
 
   // 2 bis. Remplacements d'un jour acceptés, pour aujourd'hui ou demain → le remplaçant
   const { data: remplacements } = await sb.from('remplacements_jour').select('*')
-    .eq('statut', 'acceptee').gte('date', today).lte('date', demain).eq('rappel_envoye', false);
+    .eq('statut', 'acceptee').gte('date', today).lte('date', demain).eq('rappel_envoye', false).order('date');
+  // Jours voisins du même élu dans la même semaine : un seul rappel pour la suite.
+  const { data: voisins } = remplacements?.length ? await sb.from('remplacements_jour').select('semaine_id, date, agent_remplacant_id')
+    .eq('statut', 'acceptee').in('semaine_id', remplacements.map(r => r.semaine_id)) : { data: [] };
   for (const r of remplacements ?? []) {
+    const siens = new Set((voisins ?? []).filter(v => v.semaine_id === r.semaine_id && v.agent_remplacant_id === r.agent_remplacant_id).map(v => v.date));
+    if (siens.has(ajouterJours(r.date, -1))) {          // déjà annoncé avec le premier jour de la suite
+      if (!test) await sb.from('remplacements_jour').update({ rappel_envoye: true }).eq('id', r.id);
+      continue;
+    }
+    const suite = [r.date];
+    while (siens.has(ajouterJours(suite[suite.length - 1], 1))) suite.push(ajouterJours(suite[suite.length - 1], 1));
     const a = agentById[r.agent_remplacant_id];
     const titulaire = agentById[r.agent_demandeur_id];
     const quand = r.date === today ? "aujourd'hui" : 'demain';
@@ -281,7 +311,9 @@ Deno.serve(async (req) => {
       cle: `remplacement|${r.id}|${r.date}|${a.id}`, agentId: a.id,
       contexte: { tab: 'planning', semaine_id: r.semaine_id },
       sujet: `Rappel — Vous êtes d'astreinte ${quand}`,
-      texte: `Vous remplacez ${titulaire ? titulaire.nom : "l'agent titulaire"} pour l'astreinte de ${quand}, ${dateLongue(r.date)}.`
+      texte: r.partage ? `Vous êtes d'astreinte ${joursEnClair(suite)} (semaine partagée).`
+        : suite.length > 1 ? `Vous remplacez ${titulaire ? titulaire.nom : "l'agent titulaire"} pour l'astreinte ${joursEnClair(suite)}.`
+        : `Vous remplacez ${titulaire ? titulaire.nom : "l'agent titulaire"} pour l'astreinte de ${quand}, ${dateLongue(r.date)}.`
     }] : [];
     if (await traiter(lot) && !test) await sb.from('remplacements_jour').update({ rappel_envoye: true }).eq('id', r.id);
   }
