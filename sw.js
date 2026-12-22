@@ -11,7 +11,7 @@
 //     interceptée, elle exige le réseau.
 // Les données gardées sont effacées à la déconnexion (message « vider-donnees »).
 
-const VERSION = '2026-12-22';
+const VERSION = '2026-12-22b';
 const CACHE_APPLI = 'appli-' + VERSION;
 const CACHE_DONNEES = 'donnees';
 const FICHIERS_APPLI = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
@@ -45,7 +45,7 @@ self.addEventListener('push', (e) => {
     icon: 'icon-192.png',
     badge: 'icon-192.png',
     tag: d.tag || undefined,
-    data: { tab: d.tab || null, semaine_id: d.semaine_id || null }
+    data: { tab: d.tab || null, semaine_id: d.semaine_id || null, evenement_id: d.evenement_id || null, type: d.type || null }
   }));
 });
 
@@ -56,11 +56,13 @@ self.addEventListener('notificationclick', (e) => {
   const url = new URL('./', self.registration.scope);
   if (ctx.tab) url.searchParams.set('onglet', ctx.tab);
   if (ctx.semaine_id) url.searchParams.set('semaine', ctx.semaine_id);
+  if (ctx.evenement_id) url.searchParams.set('evenement', ctx.evenement_id);
+  if (ctx.type) url.searchParams.set('type', ctx.type);
   e.waitUntil((async () => {
     const fenetres = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const f of fenetres) {
       if (f.url.startsWith(self.registration.scope) && 'focus' in f) {
-        f.postMessage({ type: 'ouvrir-contexte', tab: ctx.tab, semaine_id: ctx.semaine_id });
+        f.postMessage({ type: 'ouvrir-contexte', tab: ctx.tab, semaine_id: ctx.semaine_id, evenement_id: ctx.evenement_id, notif: ctx.type });
         return f.focus();
       }
     }

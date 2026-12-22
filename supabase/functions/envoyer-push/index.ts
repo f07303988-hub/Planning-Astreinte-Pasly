@@ -83,7 +83,9 @@ Deno.serve(async (req) => {
     body: n.message,
     tag: n.id,
     tab: n.contexte?.tab ?? null,
-    semaine_id: n.contexte?.semaine_id ?? null
+    semaine_id: n.contexte?.semaine_id ?? null,
+    evenement_id: n.contexte?.evenement_id ?? null,
+    type: n.type
   };
 
   let envoyes = 0, supprimes = 0;

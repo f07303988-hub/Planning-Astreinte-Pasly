@@ -1676,12 +1676,13 @@ async function ouvrirNotifications(){
     const m = n.message.match(/^(.+?) s'est déclaré\(e\) disponible pour la semaine du (.+)\.$/);
     const nom = m ? m[1] : n.message;
     if (!groupesParNom[nom]) {
-      const g = { nom, ids: [], semaines: [], derniere: n.created_at, uneNonLue: false, original: n.message };
+      const g = { nom, ids: [], semaineIds: [], semaines: [], derniere: n.created_at, uneNonLue: false, original: n.message };
       groupesParNom[nom] = g;
       items.push({ groupe: g });
     }
     const g = groupesParNom[nom];
     g.ids.push(n.id);
+    if (n.contexte && n.contexte.semaine_id) g.semaineIds.push(n.contexte.semaine_id);
     if (m) g.semaines.push(m[2]);
     if (!n.lue) g.uneNonLue = true;
     if (n.created_at > g.derniere) g.derniere = n.created_at;
@@ -1705,7 +1706,7 @@ async function ouvrirNotifications(){
             const texte = g.ids.length > 1
               ? `${g.nom} s'est déclaré(e) disponible pour ${g.ids.length} semaines : ${g.semaines.join(', ')}.`
               : g.original;
-            return `<div class="notif-item ${g.uneNonLue ? 'non-lue' : ''}" data-notif-groupe="${g.ids.map(escapeHTML).join(',')}">
+            return `<div class="notif-item ${g.uneNonLue ? 'non-lue' : ''}" data-notif-groupe="${g.ids.map(escapeHTML).join(',')}" data-semaines="${g.semaineIds.map(escapeHTML).join(',')}">
               <div class="notif-msg">${escapeHTML(texte)}</div>
               <div class="notif-date">${escapeHTML(formatDateHeureFR(g.derniere))}</div>
             </div>`;
@@ -1731,6 +1732,14 @@ async function ouvrirNotifications(){
       item.remove();
       verifierListeNotifVide();
       rafraichirBadgeNotifications();
+      const semaines = (item.dataset.semaines || '').split(',').filter(Boolean);
+      if (semaines.length) {
+        closeModal();
+        state.tab = 'admin-planning'; state.planningVue = 'liste';
+        state.highlight = { type: 'semaine', id: semaines[semaines.length - 1] };
+        renderTabs(); renderView();
+        ouvrirQuiEstDisponible(semaines);
+      }
     });
   });
 
@@ -1745,7 +1754,7 @@ async function ouvrirNotifications(){
       verifierListeNotifVide();
       if (notif && notif.contexte && notif.contexte.tab) {
         closeModal();
-        allerVersContexte(notif.contexte);
+        allerVersContexte({ ...notif.contexte, type: notif.type });
       } else {
         rafraichirBadgeNotifications();
       }
@@ -1759,9 +1768,41 @@ async function ouvrirNotifications(){
 function allerVersContexte(ctx){
   if (!ctx || !ctx.tab || !state.agent) return;
   state.tab = (state.isAdmin && ctx.tab === 'admin-semaines' && ctx.semaine_id) ? 'admin-planning' : ctx.tab;
-  if (ctx.semaine_id) state.highlight = { type: 'semaine', id: ctx.semaine_id };
+  state.highlight = ctx.evenement_id ? { type: 'evenement', id: ctx.evenement_id }
+    : ctx.semaine_id ? { type: 'semaine', id: ctx.semaine_id } : null;
   state.planningVue = 'liste';
   renderTabs(); renderView();
+  // Un élu s'est déclaré disponible : la liste « Qui est disponible ? » de la semaine
+  // s'ouvre directement, d'où l'on peut affecter ou partager.
+  if (state.isAdmin && ctx.type === 'admin_disponibilite' && ctx.semaine_id) ouvrirQuiEstDisponible([].concat(ctx.semaine_id));
+}
+
+// Événement absent de l'écran (semaine pas encore publiée…) : fiche résumée.
+async function afficherFicheEvenement(id){
+  const { data: ev } = await sb.from('evenements').select('*').eq('id', id).maybeSingle();
+  if (!ev) { showToast('Cet événement n\'existe plus.', 'error'); return; }
+  openModal(`<h3>${escapeHTML(ev.intitule)}</h3>
+    <div class="week-label">${escapeHTML(formatDateFR(ev.date))}${ev.heure ? ' à ' + escapeHTML(ev.heure) : ''}${ev.heure_fin ? '–' + escapeHTML(ev.heure_fin) : ''}</div>
+    ${ev.lieu ? `<div class="week-sub">${escapeHTML(ev.lieu)}</div>` : ''}
+    ${ev.description ? `<div class="week-sub" style="margin-top:6px;">${escapeHTML(ev.description)}</div>` : ''}
+    <div class="modal-actions"><button class="ghost" id="modal-cancel">Fermer</button></div>`);
+  document.getElementById('modal-cancel').addEventListener('click', closeModal);
+}
+
+// Après affichage : va à l'élément visé par une notification (semaine, demande
+// d'échange ou de remplacement, événement), le déplie et le met en valeur.
+function appliquerCible(view){
+  const c = state.highlight;
+  if (!c) return;
+  state.highlight = null;
+  const id = CSS.escape(c.id);
+  const lignes = [...view.querySelectorAll(c.type === 'evenement'
+    ? `[data-evenement-reponse="${id}"],[data-evenement="${id}"]`
+    : `[data-semaine-row="${id}"],.week-row[data-semaine="${id}"],[data-cible-semaine="${id}"]`)];
+  if (!lignes.length) { if (c.type === 'evenement') afficherFicheEvenement(c.id); return; }
+  lignes.forEach(l => { const d = l.closest('details'); if (d) d.open = true; });
+  lignes[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+  lignes.forEach(l => { l.classList.add('flash-highlight'); setTimeout(() => l.classList.remove('flash-highlight'), 2500); });
 }
 
 // =========================================================
@@ -1873,7 +1914,7 @@ async function afficherZonePush(){
 // worker transmet la destination.
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('message', (e) => {
-    if (e.data && e.data.type === 'ouvrir-contexte') allerVersContexte(e.data);
+    if (e.data && e.data.type === 'ouvrir-contexte') allerVersContexte({ ...e.data, type: e.data.notif });
   });
 }
 
@@ -1886,13 +1927,16 @@ document.getElementById('notif-btn').addEventListener('click', () => {
 // N'écrit jamais rien : consultation seule. Accessible depuis une
 // carte du tableau de bord.
 // =========================================================
-async function ouvrirQuiEstDisponible(){
+// cibles : semaine(s) à afficher d'emblée (la plus proche à venir si plusieurs).
+async function ouvrirQuiEstDisponible(cibles){
   const { data: semainesRaw, error: errS } = await sb.from('semaines').select('*').order('date_debut');
   if (errS) { showToast('Erreur : ' + errS.message, 'error'); return; }
   const semaines = semainesRaw || [];
   if (semaines.length === 0) { showToast('Aucune semaine créée pour le moment.', 'error'); return; }
   const today = toISODate(new Date());
-  const defaut = semaines.find(s => s.date_fin >= today) || semaines[semaines.length - 1];
+  const visees = Array.isArray(cibles) ? semaines.filter(s => cibles.includes(s.id)) : [];
+  const defaut = visees.find(s => s.date_fin >= today) || visees[visees.length - 1]
+    || semaines.find(s => s.date_fin >= today) || semaines[semaines.length - 1];
 
   const html = `
     <h3>👥 Qui est disponible ?</h3>
@@ -2467,12 +2511,12 @@ function showApp(){
   // Ouverture depuis une alerte du téléphone : aller directement au bon onglet.
   const params = new URLSearchParams(location.search);
   if (params.get('onglet')) {
-    state.tab = params.get('onglet') === 'admin-semaines' && state.isAdmin && params.get('semaine') ? 'admin-planning' : params.get('onglet');
-    if (params.get('semaine')) state.highlight = { type: 'semaine', id: params.get('semaine') };
     history.replaceState(null, '', location.pathname);
+    allerVersContexte({ tab: params.get('onglet'), semaine_id: params.get('semaine'), evenement_id: params.get('evenement'), type: params.get('type') });
+  } else {
+    renderTabs();
+    renderView();
   }
-  renderTabs();
-  renderView();
   rafraichirBadgeNotifications();
   demarrerSurveillanceInactivite();
   demarrerMiseAJourDirect();
@@ -2578,7 +2622,7 @@ function executerAffichage(){
     'admin-agents': renderAgentsAdmin,
     'dashboard': renderDashboardAdmin
   };
-  return (routes[state.tab] || renderDispos)(view).catch(err => {
+  return (routes[state.tab] || renderDispos)(view).then(() => appliquerCible(view)).catch(err => {
     console.error(err);
     view.innerHTML = '<div class="card"><div class="empty">Erreur de chargement. Rechargez la page.</div></div>';
   });
@@ -2911,7 +2955,7 @@ async function renderPlanningAgent(view){
       .flatMap(([iso, evs]) => evs.map(ev => ({ ...ev, iso })));
     const evenementsHTML = evenementsSemaine.length
       ? `<div class="week-sub" style="color:var(--navy);margin-top:2px;font-style:italic;">` +
-        evenementsSemaine.map(ev => `${escapeHTML(ev.intitule)} le ${escapeHTML(formatDateFR(ev.iso))}${ev.agents.length ? ' : ' + ev.agents.map(escapeHTML).join(', ') : ''}`).join(' · ') +
+        evenementsSemaine.map(ev => `<span data-evenement="${escapeHTML(ev.id)}">${escapeHTML(ev.intitule)} le ${escapeHTML(formatDateFR(ev.iso))}${ev.agents.length ? ' : ' + ev.agents.map(escapeHTML).join(', ') : ''}</span>`).join(' · ') +
         `</div>` : '';
     return `
     <div class="week-row" data-semaine-row="${escapeHTML(s.id)}">
@@ -3031,7 +3075,7 @@ async function renderEchangesAgent(view){
     const estMaDemande = e.agent_demandeur_id === state.agent.id && e.statut === 'attente';
     const cibleLabel = cible ? escapeHTML(cible.nom) : 'ouvert à tous';
     return `
-    <div class="week-row">
+    <div class="week-row" data-cible-semaine="${escapeHTML(e.semaine_id)}">
       <div>
         <div class="week-label">${escapeHTML(weekLabel(e.semaines))}</div>
         <div class="week-sub">${escapeHTML(demandeur.nom)} → ${cibleLabel} <span class="pill ${statutPill}">${escapeHTML(e.statut)}</span></div>
@@ -3063,7 +3107,7 @@ async function renderEchangesAgent(view){
     const estMaDemande = r.agent_demandeur_id === state.agent.id && r.statut === 'attente';
     const cibleLabel = cible ? escapeHTML(cible.nom) : 'ouvert à tous';
     return `
-    <div class="week-row">
+    <div class="week-row" data-cible-semaine="${escapeHTML(r.semaine_id)}">
       <div>
         <div class="week-label">${escapeHTML(formatDateFR(r.date))} <span class="week-sub" style="font-weight:normal;">(${escapeHTML(weekLabel(r.semaines))})</span></div>
         <div class="week-sub">${escapeHTML(demandeur.nom)} → ${cibleLabel} <span class="pill ${statutPill}">${escapeHTML(r.statut)}</span></div>
@@ -3221,7 +3265,7 @@ async function renderPlanningAdmin(view){
       .flatMap(([iso, evs]) => evs.map(ev => ({ ...ev, iso })));
     const evenementsHTML = evenementsSemaine.length
       ? `<div class="week-sub" style="color:var(--navy);margin-top:2px;font-style:italic;">` +
-        evenementsSemaine.map(ev => `${escapeHTML(ev.intitule)} le ${escapeHTML(formatDateFR(ev.iso))}${ev.agents.length ? ' : ' + ev.agents.map(escapeHTML).join(', ') : ''}`).join(' · ') +
+        evenementsSemaine.map(ev => `<span data-evenement="${escapeHTML(ev.id)}">${escapeHTML(ev.intitule)} le ${escapeHTML(formatDateFR(ev.iso))}${ev.agents.length ? ' : ' + ev.agents.map(escapeHTML).join(', ') : ''}</span>`).join(' · ') +
         `</div>` : '';
     // Semaine déjà publiée : ligne compacte (le titulaire en clair, plus de
     // liste déroulante grisée). Le rappel n'a de sens que tant qu'elle n'est pas finie.
@@ -3958,7 +4002,7 @@ async function renderEchangesAdmin(view){
     const statutPill = e.statut === 'attente' ? 'partiel' : (e.statut === 'acceptee' ? 'oui' : 'non');
     const traite = e.date_traitement ? ` · traité le ${escapeHTML(formatDateFR(e.date_traitement.slice(0,10)))}` : '';
     return `
-    <div class="week-row">
+    <div class="week-row" data-cible-semaine="${escapeHTML(e.semaine_id)}">
       <div>
         <div class="week-label">${escapeHTML(weekLabel(e.semaines))}</div>
         <div class="week-sub">${escapeHTML(demandeur.nom)} → ${cibleLabel} <span class="pill ${statutPill}">${escapeHTML(e.statut)}</span>${traite}</div>
@@ -3975,7 +4019,7 @@ async function renderEchangesAdmin(view){
     const statutPill = r.statut === 'attente' ? 'partiel' : (r.statut === 'acceptee' ? 'oui' : 'non');
     const traite = r.date_traitement ? ` · traité le ${escapeHTML(formatDateFR(r.date_traitement.slice(0,10)))}` : '';
     return `
-    <div class="week-row">
+    <div class="week-row" data-cible-semaine="${escapeHTML(r.semaine_id)}">
       <div>
         <div class="week-label">${escapeHTML(formatDateFR(r.date))} <span class="week-sub" style="font-weight:normal;">(${escapeHTML(weekLabel(r.semaines))})</span></div>
         <div class="week-sub">${escapeHTML(demandeur.nom)} → ${cibleLabel} <span class="pill ${statutPill}">${escapeHTML(r.statut)}</span>${traite}</div>
@@ -4066,7 +4110,7 @@ async function renderEvenementsGestion(view){
     const noms = ev.agentsIds.map(id => (agentById[id]||{nom:'Agent inconnu'}).nom);
     const couleur = typeEvenementCouleur(ev.type);
     return `
-      <div class="week-row">
+      <div class="week-row" data-evenement="${escapeHTML(ev.id)}">
         <div>
           <div class="week-label">
             ${typeApporteInfo(ev.type, ev.intitule) ? `<span class="pill" style="background:${couleur};color:var(--white);">${escapeHTML(typeEvenementLabel(ev.type))}</span>` : ''}
