@@ -584,6 +584,23 @@
   .notif-item .notif-msg{font-size:.86rem;color:var(--navy);}
   .notif-item .notif-date{font-size:.75rem;color:var(--gris);margin-top:3px;}
 
+  /* Messages de l'administrateur (bandeau en haut de l'appli) */
+  .annonce{background:var(--white);border:1px solid var(--stone-dark);border-left:5px solid var(--navy);border-radius:var(--radius);padding:12px 14px;margin-bottom:12px;}
+  .annonce.important{border-left-color:#A3261B;background:#FDF4F1;}
+  .annonce.fetes{border-left-color:var(--foret);}
+  .annonce-corps{display:flex;align-items:flex-start;gap:8px;}
+  .annonce h3{font-size:1.02rem;margin:0 0 3px;overflow-wrap:anywhere;}
+  .annonce p{margin:0;font-size:.94rem;line-height:1.45;white-space:pre-line;overflow-wrap:anywhere;}
+  .annonce .annonce-lu{margin-top:10px;width:100%;}
+  /* Message de fêtes : neige pendant une quinzaine de secondes à l'ouverture. */
+  #neige{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:700;}
+  #neige i{position:absolute;top:-30px;font-style:normal;line-height:1;color:#8FB0CF;opacity:0;animation:neige-chute linear 1 both;}
+  @keyframes neige-chute{0%{transform:translate(0,0) rotate(0);opacity:0;}8%{opacity:.85;}50%{transform:translate(18px,52vh) rotate(140deg);}90%{opacity:.7;}100%{transform:translate(-12px,106vh) rotate(280deg);opacity:0;}}
+  .pere-noel-bras{transform-origin:61px 76px;animation:pere-noel-salut 1s ease-in-out 6 alternate;}
+  @keyframes pere-noel-salut{from{transform:rotate(-8deg);}to{transform:rotate(12deg);}}
+  @media (prefers-reduced-motion:reduce){#neige{display:none;}.pere-noel-bras{animation:none;}}
+  @media print{#neige{display:none;}}
+
   /* Qui est disponible ? */
   .qed-filtre.active{background:var(--navy);color:var(--white);border-color:var(--navy);}
 
@@ -787,34 +804,7 @@
   </header>
 
   <main>
-    <style>
-      /* Message de fêtes : neige pendant une quinzaine de secondes à l'ouverture. */
-      #neige{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:700;}
-      #neige i{position:absolute;top:-30px;font-style:normal;line-height:1;color:#8FB0CF;opacity:0;animation:neige-chute linear 1 both;}
-      @keyframes neige-chute{0%{transform:translate(0,0) rotate(0);opacity:0;}8%{opacity:.85;}50%{transform:translate(18px,52vh) rotate(140deg);}90%{opacity:.7;}100%{transform:translate(-12px,106vh) rotate(280deg);opacity:0;}}
-      .pere-noel-bras{transform-origin:61px 76px;animation:pere-noel-salut 1s ease-in-out 6 alternate;}
-      @keyframes pere-noel-salut{from{transform:rotate(-8deg);}to{transform:rotate(12deg);}}
-      @media (prefers-reduced-motion:reduce){#neige{display:none;}.pere-noel-bras{animation:none;}}
-      @media print{#neige{display:none;}}
-    </style>
-    <div id="bandeau-fetes" class="no-print" hidden style="background:var(--white);border:1px solid var(--stone-dark);border-left:4px solid var(--tuile);border-radius:var(--radius);padding:10px 4px 10px 14px;margin-bottom:14px;">
-      <div style="display:flex;align-items:flex-start;gap:6px;">
-        <svg viewBox="0 0 88 96" width="72" height="79" aria-hidden="true" style="flex-shrink:0;margin:2px 4px 0 -4px;">
-          <path d="M14 96c0-22 11-32 26-32s26 10 26 32z" fill="#C1322B"/>
-          <path d="M36 66h8v30h-8z" fill="#fff"/>
-          <g class="pere-noel-bras"><path d="M61 76c6-4 9-11 10-19" fill="none" stroke="#C1322B" stroke-width="9" stroke-linecap="round"/><circle cx="71.5" cy="51" r="5.5" fill="#3F5C48"/><path d="M66 58h11" stroke="#fff" stroke-width="5" stroke-linecap="round"/></g>
-          <circle cx="40" cy="43" r="17" fill="#F3C9A8"/>
-          <path d="M22 42c0 26 8 37 18 37s18-11 18-37c-3 6-8 7-11 6-4-2-10-2-14 0-3 1-8 0-11-6z" fill="#fff" stroke="#E4DECF" stroke-width="1"/>
-          <path d="M31 50c3-4 7-4 9-1 2-3 6-3 9 1-3 3-7 3-9 1-2 2-6 2-9-1z" fill="#EFE9DB"/>
-          <circle cx="33.5" cy="40" r="2" fill="#242019"/><circle cx="46.5" cy="40" r="2" fill="#242019"/>
-          <circle cx="40" cy="45.5" r="3" fill="#E08A72"/>
-          <path d="M22 31C24 12 40 4 58 14c6 3 9 9 9 15l-5 1c-1-5-3-8-6-9l2 10z" fill="#C1322B"/>
-          <path d="M22 32h36" stroke="#fff" stroke-width="8" stroke-linecap="round"/><circle cx="64.5" cy="32" r="5" fill="#fff" stroke="#E4DECF" stroke-width="1"/>
-        </svg>
-        <p style="flex:1;margin:0;padding:4px 0;font-size:.92rem;line-height:1.45;"><strong>Joyeuses fêtes !</strong> Merci à tous pour votre engagement au service de Pasly, et une pensée pour ceux qui assurent l'astreinte.<br><span style="color:var(--gris);font-size:.84rem;">François Liéveaux</span></p>
-        <button type="button" id="bandeau-fetes-fermer" aria-label="Fermer le message" style="background:none;border:none;width:44px;height:44px;font-size:1.3rem;line-height:1;color:var(--gris);cursor:pointer;flex-shrink:0;">×</button>
-      </div>
-    </div>
+    <div id="annonces" class="no-print"></div>
     <nav class="tabs" id="tabs"></nav>
     <nav class="subtabs hidden" id="subtabs" aria-label="Gestion"></nav>
     <div id="view"></div>
@@ -2549,7 +2539,7 @@ sb.auth.onAuthStateChange((event, session) => {
     if (memePersonneAffichee(session)) { state.session = session; return; }
     initAuth();
   }
-  if (event === 'SIGNED_OUT') { state.session = null; state.agent = null; state.isAdmin = false; showLogin(); }
+  if (event === 'SIGNED_OUT') { state.session = null; state.agent = null; state.isAdmin = false; document.getElementById('annonces').innerHTML = ''; document.getElementById('neige')?.remove(); showLogin(); }
 });
 function memePersonneAffichee(session){
   const email = session && session.user && session.user.email;
@@ -2589,6 +2579,7 @@ function demarrerMiseAJourDirect(){
   canalDirect = sb.channel('mise-a-jour-direct');
   TABLES_DIRECT.forEach(table => canalDirect.on('postgres_changes', { event: '*', schema: 'public', table }, planifierMiseAJourDirect));
   canalDirect.on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, () => rafraichirBadgeNotifications());
+  canalDirect.on('postgres_changes', { event: '*', schema: 'public', table: 'annonces' }, () => afficherAnnonces());
   canalDirect.subscribe();
 }
 function arreterMiseAJourDirect(){
@@ -2656,6 +2647,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') { masqueDepuis = Date.now(); return; }
   if (!state.session || !canalDirect) return;
   if (masqueDepuis && Date.now() - masqueDepuis > 60000) majEnAttente = true;
+  if (masqueDepuis && Date.now() - masqueDepuis > 60000) afficherAnnonces();
   if (majEnAttente) planifierMiseAJourDirect();
 });
 
@@ -2680,8 +2672,141 @@ function showApp(){
     renderView();
   }
   rafraichirBadgeNotifications();
+  afficherAnnonces();
   demarrerSurveillanceInactivite();
   demarrerMiseAJourDirect();
+}
+
+// =========================================================
+// MESSAGES DE L'ADMINISTRATEUR — bandeau en haut de tous les onglets, fermé par
+// chacun avec « J'ai lu ». Une erreur ici ne doit jamais gêner le reste.
+// =========================================================
+const STYLES_ANNONCE = { info: 'Information', important: 'Important', fetes: 'Fêtes (père Noël et neige)' };
+const PERE_NOEL_SVG = `<svg viewBox="0 0 88 96" width="72" height="79" aria-hidden="true" style="flex-shrink:0;margin:2px 6px 0 -4px;"><path d="M14 96c0-22 11-32 26-32s26 10 26 32z" fill="#C1322B"/><path d="M36 66h8v30h-8z" fill="#fff"/><g class="pere-noel-bras"><path d="M61 76c6-4 9-11 10-19" fill="none" stroke="#C1322B" stroke-width="9" stroke-linecap="round"/><circle cx="71.5" cy="51" r="5.5" fill="#3F5C48"/><path d="M66 58h11" stroke="#fff" stroke-width="5" stroke-linecap="round"/></g><circle cx="40" cy="43" r="17" fill="#F3C9A8"/><path d="M22 42c0 26 8 37 18 37s18-11 18-37c-3 6-8 7-11 6-4-2-10-2-14 0-3 1-8 0-11-6z" fill="#fff" stroke="#E4DECF" stroke-width="1"/><path d="M31 50c3-4 7-4 9-1 2-3 6-3 9 1-3 3-7 3-9 1-2 2-6 2-9-1z" fill="#EFE9DB"/><circle cx="33.5" cy="40" r="2" fill="#242019"/><circle cx="46.5" cy="40" r="2" fill="#242019"/><circle cx="40" cy="45.5" r="3" fill="#E08A72"/><path d="M22 31C24 12 40 4 58 14c6 3 9 9 9 15l-5 1c-1-5-3-8-6-9l2 10z" fill="#C1322B"/><path d="M22 32h36" stroke="#fff" stroke-width="8" stroke-linecap="round"/><circle cx="64.5" cy="32" r="5" fill="#fff" stroke="#E4DECF" stroke-width="1"/></svg>`;
+function annonceHTML(a, avecBouton){
+  return `<section class="annonce ${escapeHTML(a.style)}" data-annonce="${escapeHTML(a.id || '')}">
+    <div class="annonce-corps">${a.style === 'fetes' ? PERE_NOEL_SVG : ''}<div style="flex:1;min-width:0;">
+      <h3>${a.style === 'important' ? '⚠️ ' : ''}${escapeHTML(a.titre)}</h3><p>${escapeHTML(a.message)}</p></div></div>
+    ${avecBouton ? '<button type="button" class="ghost annonce-lu">J\'ai lu</button>' : ''}
+  </section>`;
+}
+let neigeTombee = false;   // une seule fois par ouverture de l'appli
+function faireTomberLaNeige(){
+  if (neigeTombee) return;
+  neigeTombee = true;
+  const neige = document.createElement('div');
+  neige.id = 'neige';
+  neige.setAttribute('aria-hidden', 'true');
+  neige.innerHTML = Array.from({ length: 32 }, (_, i) =>
+    `<i style="left:${i * 37 % 100}%;font-size:${12 + i * 7 % 15}px;animation-duration:${6 + i * 3 % 5}s;animation-delay:${i * 0.25}s;">❄\uFE0E</i>`).join('');
+  document.getElementById('app').appendChild(neige);
+}
+async function afficherAnnonces(){
+  const zone = document.getElementById('annonces');
+  try {
+    if (!state.agent) { zone.innerHTML = ''; return; }
+    const moi = state.agent.id;
+    const [{ data: annonces, error }, { data: lues, error: e2 }] = await Promise.all([
+      sb.from('annonces').select('*').gte('date_fin', toISODate(new Date())).order('created_at', { ascending: false }),
+      sb.from('annonces_lues').select('annonce_id').eq('agent_id', moi)
+    ]);
+    if (error || e2 || !state.agent || state.agent.id !== moi) return;
+    const dejaLues = new Set((lues||[]).map(l => l.annonce_id));
+    const aLire = (annonces||[]).filter(a => !dejaLues.has(a.id));
+    zone.innerHTML = aLire.map(a => annonceHTML(a, true)).join('');
+    if (aLire.some(a => a.style === 'fetes')) faireTomberLaNeige();
+    else document.getElementById('neige')?.remove();
+    zone.querySelectorAll('.annonce-lu').forEach(btn => btn.addEventListener('click', async () => {
+      const bloc = btn.closest('[data-annonce]');
+      btn.disabled = true;
+      let err = null;
+      try { ({ error: err } = await sb.from('annonces_lues').upsert({ annonce_id: bloc.dataset.annonce, agent_id: moi }, { onConflict: 'annonce_id,agent_id', ignoreDuplicates: true })); }
+      catch (e) { err = e; }
+      if (err) { btn.disabled = false; showToast('Lecture non enregistrée : vérifiez votre connexion et réessayez.', 'error'); return; }
+      bloc.remove();
+      if (!zone.querySelector('.annonce.fetes')) document.getElementById('neige')?.remove();
+    }));
+  } catch (e) { console.warn('Messages non affichés', e); }
+}
+
+async function renderAnnoncesAdmin(view){
+  const [{ data: annonces, error }, { data: lues }, { data: agentsTous }] = await Promise.all([
+    sb.from('annonces').select('*').order('created_at', { ascending: false }),
+    sb.from('annonces_lues').select('*'),
+    sb.from('agents').select('id, nom, email, actif').order('nom')
+  ]);
+  if (error) { view.innerHTML = '<div class="card"><div class="empty">Erreur de chargement des messages.</div></div>'; return; }
+  const today = toISODate(new Date());
+  const destinataires = (agentsTous||[]).filter(a => a.actif && a.email);
+  const luesPar = {};
+  (lues||[]).forEach(l => { (luesPar[l.annonce_id] ||= new Set()).add(l.agent_id); });
+  const ligne = a => {
+    const lu = luesPar[a.id] || new Set();
+    const ont = destinataires.filter(x => lu.has(x.id)), pas = destinataires.filter(x => !lu.has(x.id));
+    const noms = l => l.map(x => escapeHTML(x.nom)).join(', ') || 'personne';
+    return `<div class="week-row" data-ligne-annonce="${escapeHTML(a.id)}">
+      <div style="flex:1;min-width:200px;">
+        <div class="week-label">${escapeHTML(a.titre)}</div>
+        <div class="week-sub">${a.date_fin >= today ? 'Affiché jusqu\'au ' : 'Terminé le '}${escapeHTML(formatDateFR(a.date_fin))} · ${escapeHTML(STYLES_ANNONCE[a.style] || a.style)}</div>
+        <div class="week-sub" style="white-space:pre-line;">${escapeHTML(a.message)}</div>
+        <details class="pliable"><summary style="font-size:.88rem;">Lu par ${ont.length} sur ${destinataires.length}</summary>
+          <div class="week-sub"><strong>Ont lu :</strong> ${noms(ont)}</div><div class="week-sub" style="margin-bottom:8px;"><strong>Pas encore :</strong> ${noms(pas)}</div></details>
+      </div>
+      <button class="ghost" data-role="suppr-annonce" data-id="${escapeHTML(a.id)}">Supprimer</button>
+    </div>`;
+  };
+  view.innerHTML = `
+    <div class="card">
+      <h3>Nouveau message</h3>
+      <div class="week-sub" style="margin-bottom:10px;">Il s'affiche en haut de l'appli pour tous les comptes actifs, jusqu'à ce que chacun touche « J'ai lu ».</div>
+      <label for="annonce-titre">Titre</label>
+      <input type="text" id="annonce-titre" maxlength="80" style="width:100%;margin-bottom:10px;">
+      <label for="annonce-message">Message</label>
+      <textarea id="annonce-message" maxlength="600" rows="4" style="width:100%;margin-bottom:10px;"></textarea>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        <div style="flex:1 1 150px;"><label for="annonce-style">Présentation</label>
+          <select id="annonce-style" style="width:100%;">${Object.entries(STYLES_ANNONCE).map(([v, l]) => `<option value="${v}">${escapeHTML(l)}</option>`).join('')}</select></div>
+        <div style="flex:1 1 150px;"><label for="annonce-fin">Affiché jusqu'au</label>
+          <input type="date" id="annonce-fin" min="${today}" value="${decalerJours(today, 7)}" style="width:100%;"></div>
+      </div>
+      <label style="display:flex;align-items:center;gap:10px;min-height:44px;margin-top:8px;cursor:pointer;"><input type="checkbox" id="annonce-alerter" style="width:20px;height:20px;margin:0;flex-shrink:0;"> Envoyer aussi une alerte (cloche et téléphone, sans email)</label>
+      <div class="week-sub" style="margin:8px 0 6px;">Aperçu</div>
+      <div id="annonce-apercu"></div>
+      <div class="msg" id="annonce-msg"></div>
+      <button class="primary" id="annonce-publier" style="width:100%;margin-top:4px;">Publier le message</button>
+    </div>
+    <div class="card"><h3>Messages publiés</h3>${(annonces||[]).length ? annonces.map(ligne).join('') : '<div class="empty">Aucun message pour le moment.</div>'}</div>`;
+
+  const champ = id => document.getElementById('annonce-' + id);
+  const apercu = () => { champ('apercu').innerHTML = annonceHTML({ titre: champ('titre').value.trim() || 'Titre du message', message: champ('message').value.trim() || 'Votre texte s\'affiche ici.', style: champ('style').value }); };
+  ['titre', 'message', 'style'].forEach(id => champ(id).addEventListener('input', apercu));
+  apercu();
+  champ('publier').addEventListener('click', async (e) => {
+    const bouton = e.currentTarget, msg = champ('msg');
+    const erreur = t => { msg.textContent = t; msg.className = 'msg err'; };
+    const titre = champ('titre').value.trim(), message = champ('message').value.trim(), fin = champ('fin').value, alerter = champ('alerter').checked;
+    msg.textContent = '';
+    if (!titre || !message) return erreur('Remplissez le titre et le message.');
+    if (!fin || fin < toISODate(new Date())) return erreur('Choisissez une date de fin à venir.');
+    if (!await confirmer('Publier « ' + titre + ' » ?\n\nLe message sera visible par tous jusqu\'au ' + formatDateEmail(fin) + (alerter ? ', et une alerte part tout de suite.' : '. Aucune alerte n\'est envoyée.'))) return;
+    await withLoading(bouton, 'Publication…', async () => {
+      const { error } = await sb.rpc('publier_annonce', { p_titre: titre, p_message: message, p_style: champ('style').value, p_date_fin: fin, p_alerter: alerter });
+      if (error) { erreur('Publication impossible : ' + error.message); return; }
+      showToast('Message publié.', 'success');
+      afficherAnnonces();
+      renderView();
+    });
+  });
+  view.querySelectorAll('[data-role=suppr-annonce]').forEach(btn => btn.addEventListener('click', async () => {
+    if (!await confirmer('Supprimer ce message ?\n\nIl disparaît de l\'appli pour tout le monde, avec la liste des lectures.')) return;
+    await withLoading(btn, 'Suppression…', async () => {
+      const { error } = await sb.from('annonces').delete().eq('id', btn.dataset.id);
+      if (error) { showToast('Erreur : ' + error.message, 'error'); return; }
+      showToast('Message supprimé.', 'success');
+      afficherAnnonces();
+      renderView();
+    });
+  }));
 }
 
 const ICONES_ONGLETS = {
@@ -2709,7 +2834,7 @@ function renderTabs(){
   // regroupés derrière l'onglet « Gestion », avec une rangée de sous-onglets.
   // state.tab garde l'identifiant de l'écran réel (admin-semaines…), si bien
   // que les raccourcis du tableau de bord et des notifications restent valables.
-  const sousOngletsGestion = [['admin-semaines','Semaines'],['admin-echanges','Échanges'],['admin-agents','Agents'],['planning-agents','Planning agents communaux']];
+  const sousOngletsGestion = [['admin-semaines','Semaines'],['admin-echanges','Échanges'],['admin-agents','Agents'],['admin-annonces','Messages'],['planning-agents','Planning agents communaux']];
   const dansGestion = state.isAdmin && sousOngletsGestion.some(([id]) => id === state.tab);
   if (dansGestion) state.ongletGestion = state.tab;
   const aller = (id) => { state.tab = id; state.semainesFiltre = null; state.echangesFiltre = null; renderTabs(); renderView(); };
@@ -2795,6 +2920,7 @@ function executerAffichage(){
     'admin-semaines': renderSemainesAdmin,
     'admin-echanges': renderEchangesAdmin,
     'admin-agents': renderAgentsAdmin,
+    'admin-annonces': renderAnnoncesAdmin,
     'dashboard': renderDashboardAdmin
   };
   return (routes[state.tab] || renderDispos)(view).then(() => appliquerCible(view)).catch(err => {
@@ -6211,39 +6337,6 @@ function ouvrirModaleJourAgent(agent, dateISO, ligne, agentsCommunaux){
 }
 
 initAuth();
-</script>
-<script>
-// Message de fêtes, du 24/12/2026 au 03/01/2027 inclus : disparaît ensuite tout
-// seul. Script séparé : une erreur ici ne peut pas toucher le reste de l'appli.
-(function () {
-  try {
-    var b = document.getElementById('bandeau-fetes'), cle = 'bandeau_fetes_2026_ferme', ferme = false;
-    try { ferme = localStorage.getItem(cle) === '1'; } catch (e) {}
-    var d = new Date(), jour = d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
-    if (ferme || jour < 20261224 || jour > 20270103) return;
-    b.hidden = false;
-    // Flocons : placés dans #app, ils tombent quand l'appli s'affiche, une seule
-    // fois, et laissent passer les touchers (pointer-events:none).
-    var neige = document.createElement('div');
-    neige.id = 'neige';
-    neige.setAttribute('aria-hidden', 'true');
-    for (var i = 0; i < 32; i++) {
-      var f = document.createElement('i');
-      f.textContent = '❄\uFE0E';
-      f.style.left = (i * 37 % 100) + '%';
-      f.style.fontSize = (12 + i * 7 % 15) + 'px';
-      f.style.animationDuration = (6 + i * 3 % 5) + 's';
-      f.style.animationDelay = (i * 0.25) + 's';
-      neige.appendChild(f);
-    }
-    document.getElementById('app').appendChild(neige);
-    document.getElementById('bandeau-fetes-fermer').addEventListener('click', function () {
-      b.hidden = true;
-      neige.remove();
-      try { localStorage.setItem(cle, '1'); } catch (e) {}
-    });
-  } catch (e) { console.warn('Message de fêtes non affiché', e); }
-})();
 </script>
 </body>
 </html>
