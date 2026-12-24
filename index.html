@@ -350,6 +350,17 @@
   #login-screen #login-btn{background:var(--white);}
   #login-screen label.champ{display:block;font-size:.8rem;color:#5a5346;margin-top:10px;}
   #login-screen .box p.login-aide{font-size:.78rem;color:#6b6456;margin:8px 0 0;line-height:1.45;}
+  #login-screen button.lien-discret{background:none;border:none;color:var(--navy);text-decoration:underline;font:inherit;font-size:.88rem;min-height:44px;cursor:pointer;}
+  #login-screen #login-code{font-size:1.2rem;letter-spacing:.18em;text-align:center;min-height:48px;}
+  /* Réponse en un geste (onglet « Mes disponibilités ») */
+  .dispo-choix{display:flex;gap:8px;flex-wrap:wrap;width:100%;}
+  .dispo-choix button{flex:1 1 120px;min-height:48px;padding:8px 10px;border:2px solid #B9AF97;border-radius:var(--radius);background:var(--white);color:var(--ink);font:inherit;font-weight:600;cursor:pointer;}
+  .dispo-choix button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:var(--white);}
+  .dispo-choix button[aria-pressed="true"]::before{content:'✓ ';}
+  .dispo-choix button:focus-visible{outline:3px solid var(--ocre);outline-offset:2px;}
+  .dispo-choix button:disabled{opacity:.6;cursor:default;}
+  .dispo-jours{display:grid;grid-template-columns:1fr 1fr;gap:4px 14px;width:100%;}
+  .dispo-jours button{grid-column:1/-1;min-height:44px;}
   .login-ou{
     display:flex;align-items:center;gap:10px;margin:20px 0 2px;
     font-size:.76rem;color:#8a8272;text-transform:uppercase;letter-spacing:.04em;
@@ -678,7 +689,13 @@
     <label class="champ" for="login-email">Adresse email</label>
     <input type="email" id="login-email" placeholder="votre.email@exemple.fr" autocomplete="email" inputmode="email">
     <button class="primary" id="login-lien-btn">Recevoir un lien de connexion</button>
-    <p class="login-aide">Première connexion ou pas de mot de passe : vous recevez un email, il suffit de cliquer sur le lien qu'il contient.</p>
+    <p class="login-aide">Première connexion ou pas de mot de passe : vous recevez un email avec un lien et un code. Appli installée sur iPhone : utilisez le code.</p>
+    <button type="button" class="lien-discret" id="login-code-ouvrir">J'ai reçu un code</button>
+    <div id="login-code-zone" class="hidden">
+      <label class="champ" for="login-code">Code reçu par email</label>
+      <input type="text" id="login-code" inputmode="numeric" autocomplete="one-time-code" maxlength="12">
+      <button class="primary" id="login-code-btn">Valider le code</button>
+    </div>
 
     <div class="login-ou">ou avec votre mot de passe</div>
     <label class="champ" for="login-password">Mot de passe</label>
@@ -746,7 +763,7 @@ const SUPABASE_ANON_KEY = "sb_publishable_ohyUYzHMz4ARxvVhpFwdsQ_pT9XzfeX";
 // Numéro de version affiché sur l'écran de connexion — format AAAA.MM.JJ
 // (date de la dernière modification du fichier), à mettre à jour à
 // chaque modification, aussi mineure soit-elle.
-const APP_VERSION = "2026.11.16c";
+const APP_VERSION = "2026.12.24";
 
 // Question « Oui / Non » dans une fenêtre de l'application (au lieu de la boîte du navigateur).
 // Renvoie une promesse : true pour Oui ; false pour Non, la touche Échap ou un appui à côté.
@@ -875,6 +892,8 @@ function emailValide(str){
 function showToast(message, type){
   type = type || 'info';
   const wrap = document.getElementById('toast-wrap');
+  // Même message déjà affiché (réponses enchaînées) : on le remplace au lieu d'empiler.
+  [...wrap.children].forEach(x => { if (x.textContent === message) x.remove(); });
   const t = document.createElement('div');
   t.className = 'toast ' + type;
   t.textContent = message;
@@ -2125,7 +2144,11 @@ async function connexionParLien(){
   await withLoading(document.getElementById('login-lien-btn'), 'Envoi…', async () => {
     try {
       const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: window.location.href } });
-      if (!error) messageConnexion("Lien envoyé à " + email + ". Ouvrez cet email sur cet appareil et cliquez sur le lien (pensez à regarder dans les indésirables).", 'ok');
+      if (!error) {
+        memoriserCodeAttendu(email);
+        ouvrirZoneCode();
+        messageConnexion("Email envoyé à " + email + ". Saisissez ici le code reçu, ou touchez le lien (pensez à regarder dans les indésirables).", 'ok');
+      }
       else if (/security purposes|rate limit|seconds/i.test(error.message || '')) messageConnexion("Un lien vient déjà d'être demandé : patientez une minute avant d'en redemander un.", 'err');
       else messageConnexion("Le lien n'a pas pu être envoyé : " + error.message, 'err');
     } catch(err) {
@@ -2133,6 +2156,46 @@ async function connexionParLien(){
     }
   });
 }
+// Code reçu par email : seul moyen sans mot de passe dans l'appli installée sur
+// iPhone, où le lien s'ouvre dans Safari (mémoire séparée de celle de l'appli).
+// L'adresse est gardée une heure : l'iPhone peut recharger l'appli pendant que
+// la personne va lire son email.
+const CODE_ATTENDU_KEY = 'code_attendu';
+function memoriserCodeAttendu(email){
+  try { if (email) localStorage.setItem(CODE_ATTENDU_KEY, JSON.stringify({ email, t: Date.now() })); else localStorage.removeItem(CODE_ATTENDU_KEY); } catch(e) {}
+}
+function ouvrirZoneCode(){
+  document.getElementById('login-code-zone').classList.remove('hidden');
+  document.getElementById('login-code-ouvrir').classList.add('hidden');
+}
+async function connexionParCode(){
+  messageConnexion('');
+  const email = emailConnexion();
+  if (!email) return;
+  const code = document.getElementById('login-code').value.replace(/\s/g, '');
+  if (!/^\d{6,10}$/.test(code)) { messageConnexion("Saisissez le code à chiffres reçu par email.", 'err'); document.getElementById('login-code').focus(); return; }
+  await withLoading(document.getElementById('login-code-btn'), 'Vérification…', async () => {
+    try {
+      const { error } = await sb.auth.verifyOtp({ email, token: code, type: 'email' });
+      if (error) { messageConnexion("Code incorrect ou expiré. Utilisez le dernier email reçu, ou demandez-en un nouveau.", 'err'); return; }
+      memoriserCodeAttendu(null);
+      document.getElementById('login-code').value = '';
+    } catch(err) {
+      messageConnexion("Erreur réseau, réessayez.", 'err');
+    }
+  });
+}
+document.getElementById('login-code-ouvrir').addEventListener('click', () => { ouvrirZoneCode(); document.getElementById('login-code').focus(); });
+document.getElementById('login-code-btn').addEventListener('click', connexionParCode);
+document.getElementById('login-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') connexionParCode(); });
+(function reprendreCodeAttendu(){
+  try {
+    const c = JSON.parse(localStorage.getItem(CODE_ATTENDU_KEY) || 'null');
+    if (!c || Date.now() - c.t > 3600000) return;
+    document.getElementById('login-email').value = c.email;
+    ouvrirZoneCode();
+  } catch(e) {}
+})();
 async function connexionParMotDePasse(){
   messageConnexion('');
   const email = emailConnexion();
@@ -2395,10 +2458,21 @@ async function initAuth(){
   showApp();
 }
 
-sb.auth.onAuthStateChange((event) => {
-  if (event === 'SIGNED_IN') initAuth();
-  if (event === 'SIGNED_OUT') showLogin();
+// Supabase émet aussi SIGNED_IN à chaque retour au premier plan : si la même
+// personne est déjà à l'écran, on garde son onglet et sa saisie en cours.
+sb.auth.onAuthStateChange((event, session) => {
+  if (event === 'SIGNED_IN') {
+    if (memePersonneAffichee(session)) { state.session = session; return; }
+    initAuth();
+  }
+  if (event === 'SIGNED_OUT') { state.session = null; state.agent = null; state.isAdmin = false; showLogin(); }
 });
+function memePersonneAffichee(session){
+  const email = session && session.user && session.user.email;
+  return !!(email && state.session && state.agent && state.agent.email
+    && !document.getElementById('app').classList.contains('hidden')
+    && state.agent.email.toLowerCase() === email.toLowerCase());
+}
 
 function showLogin(){
   document.getElementById('login-screen').classList.remove('hidden');
@@ -2422,6 +2496,7 @@ let minuteurDirect = null;
 let majEnAttente = false;
 let saisieEnCours = false;
 let masqueDepuis = 0;
+let dernierEnregistrementDispo = 0;
 
 ['input', 'change'].forEach(evt => document.getElementById('view').addEventListener(evt, () => { saisieEnCours = true; }));
 
@@ -2440,7 +2515,10 @@ function arreterMiseAJourDirect(){
 }
 // Plusieurs changements rapprochés (une publication touche plusieurs
 // tables) ne donnent qu'un seul rafraîchissement.
-function planifierMiseAJourDirect(){
+function planifierMiseAJourDirect(changement){
+  // Retour de sa propre réponse, déjà à l'écran : inutile de tout recharger.
+  if (changement && changement.table === 'disponibilites' && state.tab === 'dispos' && state.agent
+    && changement.new && changement.new.agent_id === state.agent.id && (actionsEnCours > 0 || Date.now() - dernierEnregistrementDispo < 5000)) return;
   majEnAttente = true;
   clearTimeout(minuteurDirect);
   minuteurDirect = setTimeout(appliquerMiseAJourDirect, 1500);
@@ -2756,7 +2834,7 @@ async function renderDispos(view){
 
     dispoHTML = (!semaines || semaines.length === 0)
       ? '<div class="card"><div class="empty">Aucune semaine ouverte à la déclaration pour le moment.</div></div>'
-      : `<div class="card"><h3>Vos disponibilités</h3>` + semaines.map(s => {
+      : `<div class="card"><h3>Vos disponibilités</h3><div class="week-sub">Touchez votre réponse : elle est enregistrée aussitôt.</div>` + semaines.map(s => {
           const d = mesDispos ? dispoMap[s.id] : null;
           const niveau = d ? d.niveau : '';
           const joursCoches = d && d.niveau === 'partiel' ? d.jours || [] : [];
@@ -2768,21 +2846,20 @@ async function renderDispos(view){
               <div class="week-label">${escapeHTML(weekLabel(s))}</div>
               <div class="week-sub">${s.date_limite_dispo >= today ? 'Réponse souhaitée avant le ' + escapeHTML(formatDateFR(s.date_limite_dispo)) : 'Pas encore publiée : réponse toujours possible'}</div>
             </div>
-            <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end;">
-              <select data-role="niveau">
-                ${niveau ? '' : '<option value="" selected>— À déclarer —</option>'}
-                <option value="non" ${niveau==='non'?'selected':''}>Indisponible</option>
-                <option value="oui" ${niveau==='oui'?'selected':''}>${avecJours ? 'Disponible toute la semaine' : 'Disponible cette semaine'}</option>
-                ${avecJours ? `<option value="partiel" ${niveau==='partiel'?'selected':''}>Certains jours</option>` : ''}
-              </select>
-              ${avecJours ? `<div data-role="jours" class="${niveau==='partiel' ? '' : 'hidden'}" style="display:grid;grid-template-columns:1fr 1fr;gap:4px 14px;width:100%;">${joursSemaine(s).filter(j => j >= today).map(j =>
-                `<label style="display:flex;align-items:center;gap:8px;min-height:40px;margin:0;"><input type="checkbox" value="${j}" style="width:20px;height:20px;margin:0;" ${joursCoches.includes(j) ? 'checked' : ''}>${escapeHTML(jourCourtFR(j))}</label>`).join('')}</div>` : ''}
-              <select data-role="priorite">
+            <div style="display:flex;flex-direction:column;gap:8px;width:100%;">
+              <div class="dispo-choix" role="group" aria-label="${escapeHTML(weekLabel(s))}">
+                <button type="button" data-niveau="oui" aria-pressed="${niveau==='oui'}">${avecJours ? 'Toute la semaine' : 'Disponible'}</button>
+                ${avecJours ? `<button type="button" data-niveau="partiel" aria-pressed="${niveau==='partiel'}">Certains jours</button>` : ''}
+                <button type="button" data-niveau="non" aria-pressed="${niveau==='non'}">Indisponible</button>
+              </div>
+              ${avecJours ? `<div data-role="jours" class="dispo-jours ${niveau==='partiel' ? '' : 'hidden'}">${joursSemaine(s).filter(j => j >= today).map(j =>
+                `<label style="display:flex;align-items:center;gap:8px;min-height:44px;margin:0;"><input type="checkbox" value="${j}" style="width:20px;height:20px;margin:0;" ${joursCoches.includes(j) ? 'checked' : ''}>${escapeHTML(jourCourtFR(j))}</label>`).join('')}
+                <button type="button" class="primary" data-role="save-jours">Enregistrer ces jours</button></div>` : ''}
+              <select data-role="priorite" aria-label="Priorité" class="${niveau==='oui' || niveau==='partiel' ? '' : 'hidden'}" style="min-height:44px;">
                 <option value="1" ${priorite==1?'selected':''}>Priorité haute (je préfère cette semaine)</option>
                 <option value="2" ${priorite==2?'selected':''}>Priorité normale</option>
                 <option value="3" ${priorite==3?'selected':''}>Priorité basse (en dernier recours)</option>
               </select>
-              <button class="ghost" data-role="save">Enregistrer</button>
             </div>
           </div>`;
         }).join('') + `</div>`;
@@ -2809,28 +2886,52 @@ async function renderDispos(view){
   view.querySelectorAll('.week-row[data-semaine]').forEach(row => {
     const semaineId = row.dataset.semaine;
     const zoneJours = row.querySelector('[data-role=jours]');
-    if (zoneJours) row.querySelector('[data-role=niveau]').addEventListener('change', e => zoneJours.style.display = e.target.value === 'partiel' ? 'grid' : 'none');
-    if (zoneJours && zoneJours.classList.contains('hidden')) { zoneJours.classList.remove('hidden'); zoneJours.style.display = 'none'; }
-    row.querySelector('[data-role=save]').addEventListener('click', async (e) => {
-      const niveau = row.querySelector('[data-role=niveau]').value;
-      const priorite = parseInt(row.querySelector('[data-role=priorite]').value, 10);
-      if (!niveau) { showToast('Choisissez disponible ou indisponible.', 'error'); return; }
-      const joursChoisis = niveau === 'partiel' ? [...zoneJours.querySelectorAll('input:checked')].map(c => c.value) : [];
-      if (niveau === 'partiel' && !joursChoisis.length) { showToast('Cochez au moins un jour.', 'error'); return; }
-      await withLoading(e.currentTarget, 'Enregistrement…', async () => {
-        const payload = {
-          semaine_id: semaineId,
-          agent_id: state.agent.id,
-          niveau,
-          jours: joursChoisis,
-          priorite
-        };
-        const { error } = await sb.from('disponibilites').upsert(payload, { onConflict: 'semaine_id,agent_id' });
-        if (error) { showToast('Erreur : ' + error.message, 'error'); return; }
-        row.querySelector('[data-role=niveau] option[value=""]')?.remove();
-        showToast('Disponibilité enregistrée.', 'success');
-      });
+    const selPriorite = row.querySelector('[data-role=priorite]');
+    const boutons = [...row.querySelectorAll('[data-niveau]')];
+    const depart = dispoMap[semaineId];
+    let enregistre = depart ? { niveau: depart.niveau, jours: depart.jours || [], priorite: depart.priorite } : null;   // dernière réponse en base
+    const afficher = (niveau) => {
+      boutons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.niveau === niveau)));
+      if (zoneJours) zoneJours.classList.toggle('hidden', niveau !== 'partiel');
+      selPriorite.classList.toggle('hidden', !enregistre || enregistre.niveau === 'non' || niveau !== enregistre.niveau);
+    };
+    // Enregistre aussitôt ; en cas d'échec, l'écran revient à la réponse en base.
+    const enregistrer = async (niveau, jours) => {
+      const priorite = parseInt(selPriorite.value, 10);
+      const champs = [...boutons, selPriorite, ...row.querySelectorAll('[data-role=jours] input, [data-role=jours] button')];
+      actionsEnCours++;
+      champs.forEach(b => b.disabled = true);
+      let erreur = null;
+      try {
+        ({ error: erreur } = await sb.from('disponibilites').upsert(
+          { semaine_id: semaineId, agent_id: state.agent.id, niveau, jours, priorite }, { onConflict: 'semaine_id,agent_id' }));
+      } catch (e) { erreur = e; }
+      champs.forEach(b => b.disabled = false);
+      actionsEnCours--;
+      dernierEnregistrementDispo = Date.now();
+      if (erreur) {
+        showToast('Réponse non enregistrée : ' + (erreur.message || 'erreur réseau'), 'error');
+        if (enregistre) selPriorite.value = String(enregistre.priorite);
+      } else {
+        const tous = niveau === 'partiel' && jours.length === 7;   // la base la transforme en semaine entière
+        enregistre = { niveau: tous ? 'oui' : niveau, jours: tous ? [] : jours, priorite };
+        saisieEnCours = false;
+        showToast('Réponse enregistrée.', 'success');
+      }
+      afficher(enregistre ? enregistre.niveau : '');
+    };
+    boutons.forEach(b => b.addEventListener('click', () => {
+      const niveau = b.dataset.niveau;
+      if (niveau === 'partiel') { saisieEnCours = true; afficher('partiel'); return; }   // les jours restent à cocher
+      if (enregistre && enregistre.niveau === niveau) { saisieEnCours = false; afficher(niveau); return; }
+      enregistrer(niveau, []);
+    }));
+    if (zoneJours) zoneJours.querySelector('[data-role=save-jours]').addEventListener('click', () => {
+      const jours = [...zoneJours.querySelectorAll('input:checked')].map(c => c.value);
+      if (!jours.length) { showToast('Cochez au moins un jour.', 'error'); return; }
+      enregistrer('partiel', jours);
     });
+    selPriorite.addEventListener('change', () => { if (enregistre) enregistrer(enregistre.niveau, enregistre.jours); });
   });
 
   const btnPeriode = document.getElementById('btn-periode-agent');
@@ -3342,7 +3443,7 @@ async function renderPlanningAdmin(view){
     const dejaProposees = semainesToutes.filter(s => s.statut !== 'publiee' && s.date_fin >= today && planByWeek[s.id] && !planByWeek[s.id].verrouille).length;
     if (dejaProposees > 0 && !await confirmer(
       dejaProposees + ' ' + accord(dejaProposees, 'semaine(s) non publiée(s)') + (dejaProposees > 1 ? ' ont' : ' a') + ' déjà un agent proposé.\n\n' +
-      'La génération va recalculer ' + (dejaProposees > 1 ? 'ces propositions' : 'cette proposition') + ', y compris un choix fait à la main. Les semaines publiées ne changent pas.\n\nContinuer ?'
+      'La génération va recalculer ' + (dejaProposees > 1 ? 'ces propositions' : 'cette proposition') + '. Les choix faits à la main (🔒) et les semaines publiées ne changent pas.\n\nContinuer ?'
     )) return;
     await withLoading(e.currentTarget, 'Génération…', async () => {
       // Calcul ET écriture faits côté serveur, en une seule transaction :
@@ -3640,6 +3741,30 @@ async function renderPlanningAdmin(view){
 // =========================================================
 // VUE ADMIN : SEMAINES — création (avec validations) et suivi
 // =========================================================
+// Crée une série de semaines (les existantes sont ignorées), prévient les élus
+// et affiche le bilan. Utilisée ici et par le tableau de bord.
+async function creerSemaines(liste, datesExistantes){
+  let crees = 0, ignorees = 0, echecs = 0;
+  const creees = [];
+  for (const sem of liste) {
+    if (datesExistantes.has(sem.date_debut)) { ignorees++; continue; }
+    const { data: creee, error } = await sb.from('semaines').insert(sem).select().maybeSingle();
+    if (error) { if (error.code === '23505') ignorees++; else echecs++; continue; }
+    crees++;
+    if (creee) creees.push(creee);
+  }
+  // Prévient les agents éligibles des nouvelles semaines : un seul
+  // email par personne, qui les liste toutes.
+  const resultat = await relancerSemaines(creees);
+  const totalEmails = (resultat && resultat.envoyes) || 0;
+  let resume = crees + ' ' + accord(crees, 'semaine(s) créée(s)');
+  if (ignorees > 0) resume += ', ' + ignorees + ' ' + accord(ignorees, 'déjà existante(s) ignorée(s)');
+  if (echecs > 0) resume += ', ' + echecs + ' ' + accord(echecs, 'échec(s)');
+  if (resultat && resultat.erreur) resume += ' — emails non envoyés (' + resultat.erreur + ')';
+  if (totalEmails > 0) resume += ' — ' + totalEmails + ' ' + accord(totalEmails, 'email(s) envoyé(s)');
+  showToast(resume + '.', echecs > 0 || (resultat && (resultat.erreur || resultat.echecs)) ? 'error' : 'success');
+}
+
 async function renderSemainesAdmin(view){
   const { data: semainesToutes, error } = await sb.from('semaines').select('*').order('date_debut', { ascending:true });
   if (error) { view.innerHTML = '<div class="card"><div class="empty">Erreur de chargement des semaines.</div></div>'; return; }
@@ -3827,24 +3952,7 @@ async function renderSemainesAdmin(view){
     }
 
     await withLoading(e.currentTarget, 'Génération…', async () => {
-      let crees = 0, ignorees = 0, echecs = 0;
-      const creees = [];
-      for (const sem of semainesAGenerer) {
-        if (datesExistantes.has(sem.date_debut)) { ignorees++; continue; }
-        const { data: creee, error } = await sb.from('semaines').insert(sem).select().maybeSingle();
-        if (error) { if (error.code === '23505') ignorees++; else echecs++; continue; }
-        crees++;
-        if (creee) creees.push(creee);
-      }
-      // Prévient les agents éligibles des nouvelles semaines : un seul
-      // email par personne, qui les liste toutes.
-      const resultat = await relancerSemaines(creees);
-      const totalEmails = (resultat && resultat.envoyes) || 0;
-      let resume = crees + ' ' + accord(crees, 'semaine(s) créée(s)');
-      if (ignorees > 0) resume += ', ' + ignorees + ' ' + accord(ignorees, 'déjà existante(s) ignorée(s)');
-      if (echecs > 0) resume += ', ' + echecs + ' ' + accord(echecs, 'échec(s)');
-      if (totalEmails > 0) resume += ' — ' + totalEmails + ' ' + accord(totalEmails, 'email(s) envoyé(s)');
-      showToast(resume + '.', echecs > 0 ? 'error' : 'success');
+      await creerSemaines(semainesAGenerer, datesExistantes);
       renderView();
     });
   });
@@ -4334,6 +4442,29 @@ function ouvrirModaleEvenement(ev, elus){
 // nouveau calcul de sécurité côté client : c'est une présentation,
 // pas un nouveau canal d'accès aux données.
 // =========================================================
+// Fin du planning : première semaine qui manque après la dernière créée. Les
+// réponses étant attendues 30 jours avant, on prévient 75 jours avant.
+// Même règle dans la fonction serveur « rappels-quotidiens ».
+const NB_SEMAINES_SUITE = 8;
+function decalerJours(iso, n){
+  const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return toISODate(d);
+}
+function suiteDuPlanning(semaines, today){
+  const futures = semaines.filter(s => s.date_fin >= today).map(s => s.date_debut).sort();
+  const derniereSemaine = futures[futures.length - 1] || null;
+  const lundi = derniereSemaine ? decalerJours(derniereSemaine, 7) : decalerJours(toISODate(lundiDeLaSemaine(new Date(today + 'T12:00:00'))), 7);
+  return { lundi, derniere: derniereSemaine ? decalerJours(lundi, -1) : null, limite: decalerJours(lundi, -30), aPrevoir: lundi <= decalerJours(today, 75) };
+}
+function semainesDepuis(lundi, nb){
+  return Array.from({ length: nb }, (_, i) => {
+    const debut = decalerJours(lundi, 7 * i);
+    const limite = decalerJours(debut, -30), auj = toISODate(new Date());
+    // Délai de 30 jours déjà dépassé : une semaine pour répondre, sans dépasser le lundi.
+    const repli = decalerJours(auj, 7) < debut ? decalerJours(auj, 7) : debut;
+    return { date_debut: debut, date_fin: decalerJours(debut, 6), date_limite_dispo: limite >= auj ? limite : repli };
+  });
+}
+
 async function renderDashboardAdmin(view){
   const today = toISODate(new Date());
   const dansSeptJours = new Date(); dansSeptJours.setDate(dansSeptJours.getDate() + 7);
@@ -4409,12 +4540,14 @@ async function renderDashboardAdmin(view){
     const raison = !a ? 'fiche introuvable' : (!a.actif ? 'compte désactivé' : (a.role === 'lecteur' ? 'compte en lecture seule' : (a.eligible_astreinte === false ? 'exempté(e) des astreintes' : null)));
     if (raison) anomaliesTitulaire.push({ semaine: s, agent: a, raison });
   });
-  const totalAnomalies = anomaliesIndispo.length + anomaliesConsecutives.length + anomaliesTitulaire.length;
+  // Deux semaines de suite sont autorisées : simple information, pas une anomalie.
+  const totalAnomalies = anomaliesIndispo.length + anomaliesTitulaire.length;
+  const suite = suiteDuPlanning(semainesToutesRaw || [], today);
   const semainesUrgentes = semainesNonPublieesFutures.filter(s => s.date_debut <= seuilProche);
 
   // État global
   let etatClasse = 'vert', etatLabel = '🟢 Planning à jour';
-  const actionsNecessaires = semainesNonPublieesFutures.length + nonRepondants.length + (echangesAttente||[]).length + (remplacementsAttente||[]).length;
+  const actionsNecessaires = semainesNonPublieesFutures.length + nonRepondants.length + (echangesAttente||[]).length + (remplacementsAttente||[]).length + (suite.aPrevoir ? 1 : 0);
   if (totalAnomalies > 0 || semainesUrgentes.length > 0) {
     etatClasse = 'rouge';
     etatLabel = '🔴 ' + (totalAnomalies + semainesUrgentes.length) + ' ' + accord(totalAnomalies + semainesUrgentes.length, 'problème(s) nécessite(nt)') + ' votre attention';
@@ -4439,6 +4572,12 @@ async function renderDashboardAdmin(view){
     `</div>`;
 
   let aTraiterItems = '';
+  if (suite.aPrevoir) {
+    aTraiterItems += `<div class="dash-item">
+      <div><strong>🟠 ${suite.derniere ? 'Le planning s\'arrête le ' + escapeHTML(formatDateEmail(suite.derniere)) : 'Aucune semaine à venir'}</strong><div class="week-sub">${suite.limite >= today ? 'Pour la semaine suivante, les réponses sont attendues avant le ' + escapeHTML(formatDateEmail(suite.limite)) + '.' : 'Le délai de réponse de 30 jours est déjà entamé.'}</div></div>
+      <button class="ghost" id="dash-creer-suite">Créer les ${NB_SEMAINES_SUITE} semaines suivantes</button>
+    </div>`;
+  }
   semainesUrgentes.forEach(s => {
     aTraiterItems += `<div class="dash-item">
       <div><strong>🔴 ${escapeHTML(weekLabel(s))}</strong><div class="week-sub">Planning non publié, dans moins de 7 jours.</div></div>
@@ -4489,13 +4628,15 @@ async function renderDashboardAdmin(view){
       <button class="ghost" data-dash-semaine="${escapeHTML(a.semaine.id)}">Voir</button>
     </div>`;
   });
+  let infosItems = '';
   anomaliesConsecutives.forEach(c => {
-    anomaliesItems += `<div class="dash-item">
-      <div><strong>🟠 ${escapeHTML(c.agent ? c.agent.nom : 'Agent inconnu')}</strong><div class="week-sub">Astreintes consécutives : ${escapeHTML(weekLabel(c.semaineA).toLowerCase())} et ${escapeHTML(weekLabel(c.semaineB).toLowerCase())}.</div></div>
+    infosItems += `<div class="dash-item">
+      <div><strong>${escapeHTML(c.agent ? c.agent.nom : 'Agent inconnu')}</strong><div class="week-sub">Astreintes consécutives : ${escapeHTML(weekLabel(c.semaineA).toLowerCase())} et ${escapeHTML(weekLabel(c.semaineB).toLowerCase())}.</div></div>
       <button class="ghost" data-dash-semaine="${escapeHTML(c.semaineA.id)}">Voir</button>
     </div>`;
   });
-  const anomaliesHTML = `<div class="card"><h3>⚠️ Anomalies</h3>${anomaliesItems || '<div class="empty">Aucune anomalie détectée.</div>'}</div>`;
+  const anomaliesHTML = `<div class="card"><h3>⚠️ Anomalies</h3>${anomaliesItems || '<div class="empty">Aucune anomalie détectée.</div>'}</div>` +
+    (infosItems ? `<div class="card"><h3>À noter</h3>${infosItems}</div>` : '');
 
   const prochainesAstreintes = semainesPublieesFutures.slice(0, 4);
   // Libellé d'après les dates réelles de la semaine (et non sa position
@@ -4535,6 +4676,16 @@ async function renderDashboardAdmin(view){
   `;
 
   document.getElementById('dash-refresh').addEventListener('click', () => renderView());
+  const btnSuite = document.getElementById('dash-creer-suite');
+  if (btnSuite) btnSuite.addEventListener('click', async (e) => {
+    const bouton = e.currentTarget;
+    const liste = semainesDepuis(suite.lundi, NB_SEMAINES_SUITE);
+    if (!await confirmer('Créer ' + liste.length + ' semaines, du ' + formatDateEmail(liste[0].date_debut) + ' au ' + formatDateEmail(liste[liste.length - 1].date_fin) + ' ?\n\nChaque élu concerné recevra un seul email pour déclarer ses disponibilités.')) return;
+    await withLoading(bouton, 'Création…', async () => {
+      await creerSemaines(liste, new Set((semainesToutesRaw || []).map(s => s.date_debut)));
+      renderView();
+    });
+  });
   document.getElementById('dash-qed').addEventListener('click', () => ouvrirQuiEstDisponible());
 
   // Les rappels automatiques (événements la veille, astreinte à 48 h,

@@ -11,15 +11,27 @@
 //     interceptée, elle exige le réseau.
 // Les données gardées sont effacées à la déconnexion (message « vider-donnees »).
 
-const VERSION = '2026-12-22b';
+const VERSION = '2026-12-24';
 const CACHE_APPLI = 'appli-' + VERSION;
 const CACHE_DONNEES = 'donnees';
+// Même adresse que dans index.html (à changer aux deux endroits).
+const BIBLIOTHEQUE = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js';
 const FICHIERS_APPLI = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   'polices/fraunces-latin-opsz-normal.woff2', 'polices/ibm-plex-sans-latin-400-normal.woff2',
   'polices/ibm-plex-sans-latin-500-normal.woff2', 'polices/ibm-plex-sans-latin-600-normal.woff2'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE_APPLI).then(c => c.addAll(FICHIERS_APPLI)).then(() => self.skipWaiting()));
+  e.waitUntil((async () => {
+    const c = await caches.open(CACHE_APPLI);
+    await c.addAll(FICHIERS_APPLI);
+    // La bibliothèque est mise de côté dès l'installation : sans elle, l'appli ne
+    // s'ouvrait plus hors ligne juste après une mise à jour. CDN injoignable :
+    // on reprend la copie de la version précédente.
+    const lib = new Request(BIBLIOTHEQUE, { mode: 'cors', credentials: 'omit' });
+    try { await c.add(lib); }
+    catch (err) { const copie = await caches.match(lib, { ignoreVary: true }); if (copie) await c.put(lib, copie); }
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', (e) => {
