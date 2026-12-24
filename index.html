@@ -787,6 +787,12 @@
   </header>
 
   <main>
+    <div id="bandeau-fetes" class="no-print" hidden style="background:var(--white);border:1px solid var(--stone-dark);border-left:4px solid var(--tuile);border-radius:var(--radius);padding:10px 4px 10px 14px;margin-bottom:14px;">
+      <div style="display:flex;align-items:flex-start;gap:6px;">
+        <p style="flex:1;margin:0;padding:4px 0;font-size:.92rem;line-height:1.45;">🎄 <strong>Joyeuses fêtes !</strong> Merci à tous pour votre engagement au service de Pasly, et une pensée pour ceux qui assurent l'astreinte.<br><span style="color:var(--gris);font-size:.84rem;">François Liéveaux</span></p>
+        <button type="button" id="bandeau-fetes-fermer" aria-label="Fermer le message" style="background:none;border:none;width:44px;height:44px;font-size:1.3rem;line-height:1;color:var(--gris);cursor:pointer;flex-shrink:0;">×</button>
+      </div>
+    </div>
     <nav class="tabs" id="tabs"></nav>
     <nav class="subtabs hidden" id="subtabs" aria-label="Gestion"></nav>
     <div id="view"></div>
@@ -819,7 +825,7 @@ const SUPABASE_ANON_KEY = "sb_publishable_ohyUYzHMz4ARxvVhpFwdsQ_pT9XzfeX";
 // Numéro de version affiché sur l'écran de connexion — format AAAA.MM.JJ
 // (date de la dernière modification du fichier), à mettre à jour à
 // chaque modification, aussi mineure soit-elle.
-const APP_VERSION = "2026.12.24c";
+const APP_VERSION = "2026.12.24d";
 
 // Question « Oui / Non » dans une fenêtre de l'application (au lieu de la boîte du navigateur).
 // Renvoie une promesse : true pour Oui ; false pour Non, la touche Échap ou un appui à côté.
@@ -6183,6 +6189,23 @@ function ouvrirModaleJourAgent(agent, dateISO, ligne, agentsCommunaux){
 }
 
 initAuth();
+</script>
+<script>
+// Message de fêtes, du 24/12/2026 au 03/01/2027 inclus : disparaît ensuite tout
+// seul. Script séparé : une erreur ici ne peut pas toucher le reste de l'appli.
+(function () {
+  try {
+    var b = document.getElementById('bandeau-fetes'), cle = 'bandeau_fetes_2026_ferme', ferme = false;
+    try { ferme = localStorage.getItem(cle) === '1'; } catch (e) {}
+    var d = new Date(), jour = d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+    if (ferme || jour < 20261224 || jour > 20270103) return;
+    b.hidden = false;
+    document.getElementById('bandeau-fetes-fermer').addEventListener('click', function () {
+      b.hidden = true;
+      try { localStorage.setItem(cle, '1'); } catch (e) {}
+    });
+  } catch (e) { console.warn('Message de fêtes non affiché', e); }
+})();
 </script>
 </body>
 </html>
