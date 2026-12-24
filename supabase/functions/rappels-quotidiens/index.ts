@@ -13,7 +13,9 @@
 //   4. aux agents éligibles qui n'ont pas encore déclaré leur disponibilité,
 //      un rappel 7 jours puis 2 jours avant la date limite d'une semaine
 //      ouverte — un seul email par personne, même pour plusieurs semaines,
-//      avec un lien pour répondre sans se connecter, en une fois.
+//      avec un lien pour répondre sans se connecter, en une fois ;
+//   5. aux admins, une alerte quand le planning arrive à sa fin et que les
+//      semaines suivantes ne sont pas créées (60, 40 puis 20 jours avant).
 // Chaque rappel crée aussi une notification dans la cloche de l'appli, ce
 // qui déclenche l'alerte sur le téléphone (une seule fois par personne).
 // Chaque rappel n'est marqué « envoyé » que si l'envoi a réussi : en cas
@@ -113,12 +115,12 @@ const blocReponseTexte = (semaines: SemaineAFaire[]) => !semaines.length ? '' : 
 // `lien` : adresse ouverte par le lien du message (par défaut, l'accueil de l'appli).
 // `aFaire` : semaines à déclarer, avec leurs boutons de réponse (remplacent la liste).
 async function envoyer(to: { email: string; nom: string }, sujet: string, texte: string,
-                       liste: string[] = [], lien: string = APP_URL, aFaire: SemaineAFaire[] = []): Promise<void> {
+                       liste: string[] = [], lien: string = APP_URL, aFaire: SemaineAFaire[] = [], libelleLien = ''): Promise<void> {
   if (aFaire.length) liste = [];
   const html = `<p>Bonjour ${echapper(to.nom)},</p><p>${echapper(texte)}</p>` +
     (liste.length ? `<ul>${liste.map(l => `<li>${echapper(l)}</li>`).join('')}</ul>` : '') +
     blocReponseHtml(aFaire) +
-    `<p><a href="${echapper(lien)}">${lien === APP_URL ? 'Ouvrir le planning des astreintes' : aFaire.length ? 'Répondre plutôt dans l\'application' : 'Déclarer ma disponibilité'}</a></p>` +
+    `<p><a href="${echapper(lien)}">${libelleLien ? echapper(libelleLien) : lien === APP_URL ? 'Ouvrir le planning des astreintes' : aFaire.length ? 'Répondre plutôt dans l\'application' : 'Déclarer ma disponibilité'}</a></p>` +
     `<p style="color:#777;font-size:12px">Message automatique — Commune de Pasly.</p>`;
   const res = await fetch('https://api.brevo.com/v3/smtp/email', {
     method: 'POST',
@@ -176,7 +178,7 @@ function estAppelServeur(req: Request): Promise<boolean> {
 // email (rappel groupé), mémorisés eux aussi une fois l'email parti.
 type Envoi = { type: string; email: string; nom: string; sujet: string; texte: string; cle?: string;
                agentId?: string; contexte?: Record<string, unknown>;
-               liste?: string[]; lien?: string; notif?: string; clesSupp?: string[]; aFaire?: SemaineAFaire[] };
+               liste?: string[]; lien?: string; libelleLien?: string; notif?: string; clesSupp?: string[]; aFaire?: SemaineAFaire[] };
 
 Deno.serve(async (req) => {
   if (!(await estAppelServeur(req))) return new Response('Accès refusé.', { status: 403 });
@@ -227,7 +229,7 @@ Deno.serve(async (req) => {
           await sb.from('rappels_envoyes').upsert({ cle: e.cle + '|alerte' }, { onConflict: 'cle', ignoreDuplicates: true });
         }
       }
-      try { await envoyer({ email: e.email, nom: e.nom }, e.sujet, e.texte, e.liste, e.lien, e.aFaire); }
+      try { await envoyer({ email: e.email, nom: e.nom }, e.sujet, e.texte, e.liste, e.lien, e.aFaire, e.libelleLien); }
       catch (err) { ok = false; echecs.push(`${e.type} → ${e.email} : ${err}`); continue; }
       if (e.cle) {
         const cles = [e.cle, ...(e.clesSupp ?? [])];
@@ -418,6 +420,32 @@ Deno.serve(async (req) => {
       }
     }
     await traiter(lot);
+  }
+
+  // 5. Fin du planning : aucune semaine créée après la dernière. Les réponses
+  // étant attendues 30 jours avant, on prévient 60, 40 puis 20 jours avant.
+  // Même calcul que suiteDuPlanning() dans index.html (qui l'affiche dès 75 jours).
+  const { data: derniere, error: errF } = await sb.from('semaines').select('date_debut, date_fin')
+    .gte('date_fin', today).order('date_debut', { ascending: false }).limit(1).maybeSingle();
+  if (errF) echecs.push(`fin du planning : ${errF.message}`);
+  else {
+    const jourSem = new Date(today + 'T12:00:00Z').getUTCDay() || 7;
+    const manquante = derniere ? ajouterJours(derniere.date_debut, 7) : ajouterJours(today, 8 - jourSem);
+    const reste = Math.round((Date.parse(manquante) - Date.parse(today)) / 86400000);
+    if (reste <= 60) {
+      const palier = reste <= 20 ? 'J-20' : reste <= 40 ? 'J-40' : 'J-60';
+      const limite = ajouterJours(manquante, -30);
+      const constat = derniere ? `Le planning des astreintes s'arrête le ${dateLongue(derniere.date_fin)}` : `Aucune semaine d'astreinte n'est créée`;
+      await traiter(admins.map(a => ({
+        type: 'fin_planning', email: a.email, nom: a.nom,
+        cle: `fin_planning|${manquante}|${palier}|${a.id}`, agentId: a.id,
+        contexte: { tab: 'dashboard' }, lien: `${APP_URL}?onglet=dashboard`, libelleLien: 'Créer les semaines suivantes',
+        sujet: 'Astreintes — semaines suivantes à créer',
+        texte: `${constat}. ` + (limite >= today
+          ? `Pour la semaine du ${dateLongue(manquante)}, les réponses des élus sont attendues avant le ${dateLongue(limite)}.`
+          : `La semaine du ${dateLongue(manquante)} approche : le délai de réponse de 30 jours est déjà entamé.`)
+      })));
+    }
   }
 
   const resume = { mode: test ? 'test (rien envoyé)' : 'réel', date: today, envois: rapport.length, echecs, detail: rapport.map(r => ({ type: r.type, a: r.nom, sujet: r.sujet })) };
