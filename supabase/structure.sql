@@ -60,7 +60,8 @@ create table public.echanges (
   agent_cible_id uuid,
   statut text default 'attente'::text not null,
   created_at timestamp with time zone default now() not null,
-  date_traitement timestamp with time zone
+  date_traitement timestamp with time zone,
+  semaine_retour_id uuid
 );
 create table public.indisponibilites_periodes (
   id uuid default gen_random_uuid() not null,
@@ -312,6 +313,9 @@ declare
   v_titulaire uuid;
   v_moi record;
   v_nb_annules int;
+  v_retour record;
+  v_titulaire_retour uuid;
+  v_aujourdhui date := (now() at time zone 'Europe/Paris')::date;
 begin
   if v_agent is null then
     raise exception 'Agent non identifié ou inactif.';
@@ -348,18 +352,43 @@ begin
     raise exception 'Le planning a changé entre-temps : demande annulée automatiquement.';
   end if;
 
+  select * into v_semaine from semaines where id = v_echange.semaine_id;
+
+  -- Échange contre une semaine : tout est revérifié, puis les deux titulaires
+  -- changent dans la même transaction (les deux, ou aucun).
+  if v_echange.semaine_retour_id is not null then
+    perform 1 from planning where semaine_id in (v_echange.semaine_id, v_echange.semaine_retour_id) order by semaine_id for update;
+    select agent_id into v_titulaire from planning where semaine_id = v_echange.semaine_id;
+    select agent_id into v_titulaire_retour from planning where semaine_id = v_echange.semaine_retour_id;
+    select * into v_retour from semaines where id = v_echange.semaine_retour_id;
+    if v_titulaire is distinct from v_echange.agent_demandeur_id or v_titulaire_retour is distinct from v_agent then
+      raise exception 'Le planning a changé entre-temps : cet échange n''est plus possible.';
+    end if;
+    if v_semaine.statut <> 'publiee' or v_retour.statut <> 'publiee'
+       or v_semaine.date_debut <= v_aujourdhui or v_retour.date_debut <= v_aujourdhui then
+      raise exception 'Une des deux semaines a déjà commencé : cet échange n''est plus possible.';
+    end if;
+    if exists (select 1 from remplacements_jour where semaine_id in (v_echange.semaine_id, v_echange.semaine_retour_id) and statut = 'acceptee' and partage) then
+      raise exception 'Une des deux semaines est partagée entre plusieurs élus : cet échange n''est plus possible.';
+    end if;
+  end if;
+
   select count(*) into v_nb_annules from remplacements_jour
-    where semaine_id = v_echange.semaine_id and statut in ('attente', 'acceptee');
+    where semaine_id in (v_echange.semaine_id, v_echange.semaine_retour_id) and statut in ('attente', 'acceptee');
 
   update planning set agent_id = v_agent, updated_at = now() where semaine_id = v_echange.semaine_id;
+  if v_echange.semaine_retour_id is not null then
+    update planning set agent_id = v_echange.agent_demandeur_id, updated_at = now() where semaine_id = v_echange.semaine_retour_id;
+  end if;
   update echanges set statut = 'acceptee', agent_cible_id = v_agent, date_traitement = now() where id = p_echange_id;
 
-  select * into v_semaine from semaines where id = v_echange.semaine_id;
   select nom into v_accepteur_nom from agents where id = v_agent;
   insert into notifications (agent_id, type, message, contexte) values (
     v_echange.agent_demandeur_id, 'echange_accepte',
-    '✅ Votre échange pour la semaine du ' || to_char(v_semaine.date_debut,'DD/MM') || ' au ' ||
-      to_char(v_semaine.date_fin,'DD/MM') || ' a été accepté par ' || coalesce(v_accepteur_nom,'un agent') || '.',
+    case when v_echange.semaine_retour_id is null
+      then '✅ ' || coalesce(v_accepteur_nom,'Un agent') || ' reprend votre semaine d''astreinte du ' || to_char(v_semaine.date_debut,'DD/MM') || ' au ' || to_char(v_semaine.date_fin,'DD/MM') || '.'
+      else '✅ Échange accepté par ' || coalesce(v_accepteur_nom,'un agent') || ' : vous êtes d''astreinte du ' || to_char(v_retour.date_debut,'DD/MM') || ' au ' || to_char(v_retour.date_fin,'DD/MM') ||
+        ', et plus du ' || to_char(v_semaine.date_debut,'DD/MM') || ' au ' || to_char(v_semaine.date_fin,'DD/MM') || '.' end,
     jsonb_build_object('semaine_id', v_echange.semaine_id, 'tab', 'planning')
   );
 
@@ -499,7 +528,7 @@ begin
     select nom into v_demandeur_nom from agents where id = v_agent;
     insert into notifications (agent_id, type, message, contexte) values (
       v_echange.agent_cible_id, 'demande_annulee',
-      '🚫 ' || coalesce(v_demandeur_nom,'Un agent') || ' a annulé sa demande d''échange pour la semaine du ' ||
+      '🚫 ' || coalesce(v_demandeur_nom,'Un agent') || ' a annulé sa demande pour la semaine du ' ||
         to_char(v_semaine.date_debut,'DD/MM') || ' au ' || to_char(v_semaine.date_fin,'DD/MM') || '.',
       jsonb_build_object('semaine_id', v_echange.semaine_id, 'tab', 'echanges')
     );
@@ -648,7 +677,7 @@ begin
     -- dans accepter_echange ; les autres demandes de la semaine sont closes.
     update echanges
       set statut = 'refusee', date_traitement = now()
-      where semaine_id = NEW.semaine_id and statut = 'attente';
+      where (semaine_id = NEW.semaine_id or semaine_retour_id = NEW.semaine_id) and statut = 'attente';
   end if;
   return NEW;
 end;
@@ -663,6 +692,18 @@ AS $function$
 begin
   if current_agent_id() is null then raise exception 'Agent non identifié ou inactif.'; end if;
   return (select cle_publique from push_config where id = 1);
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.clore_echanges_semaine_supprimee()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+begin
+  update echanges set statut = 'refusee', date_traitement = now()
+    where semaine_retour_id = old.id and statut = 'attente';
+  return null;
 end $function$;
 
 CREATE OR REPLACE FUNCTION public.cloturer_remplacements_concurrents()
@@ -695,7 +736,7 @@ AS $function$
   select id from agents where email = auth.jwt() ->> 'email' and actif = true;
 $function$;
 
-CREATE OR REPLACE FUNCTION public.demander_echange(p_semaine_id uuid, p_agent_cible_id uuid DEFAULT NULL::uuid)
+CREATE OR REPLACE FUNCTION public.demander_echange(p_semaine_id uuid, p_agent_cible_id uuid DEFAULT NULL::uuid, p_semaine_retour_id uuid DEFAULT NULL::uuid)
  RETURNS json
  LANGUAGE plpgsql
  SECURITY DEFINER
@@ -708,6 +749,8 @@ declare
   v_titulaire uuid;
   v_cible record;
   v_existe int;
+  v_retour record;
+  v_aujourdhui date := (now() at time zone 'Europe/Paris')::date;
 begin
   if v_demandeur is null then
     raise exception 'Agent non identifié ou inactif.';
@@ -727,6 +770,23 @@ begin
   end if;
 
   select nom into v_demandeur_nom from agents where id = v_demandeur;
+
+  -- Échange contre une semaine précise (sinon : cession, rien n'est rendu).
+  if p_semaine_retour_id is not null then
+    if p_agent_cible_id is null then
+      raise exception 'Pour un échange, choisissez une semaine d''un autre élu.';
+    end if;
+    select * into v_retour from semaines where id = p_semaine_retour_id;
+    if not found or v_retour.statut <> 'publiee' or p_semaine_retour_id = p_semaine_id then
+      raise exception 'La semaine demandée en retour n''est pas disponible.';
+    end if;
+    if v_semaine.date_debut <= v_aujourdhui or v_retour.date_debut <= v_aujourdhui then
+      raise exception 'Un échange ne porte que sur des semaines qui n''ont pas commencé.';
+    end if;
+    if not exists (select 1 from planning where semaine_id = p_semaine_retour_id and agent_id = p_agent_cible_id) then
+      raise exception 'Cet élu n''est plus titulaire de la semaine demandée en retour.';
+    end if;
+  end if;
 
   if p_agent_cible_id is not null then
     if p_agent_cible_id = v_demandeur then
@@ -750,7 +810,7 @@ begin
         and agent_cible_id = p_agent_cible_id
         and statut = 'attente';
     if v_existe > 0 then
-      raise exception 'Une demande identique est déjà en attente.';
+      raise exception 'Une demande est déjà en attente auprès de cet élu pour cette semaine.';
     end if;
   else
     -- Demande ouverte : une seule à la fois par semaine et par demandeur.
@@ -764,19 +824,21 @@ begin
     end if;
   end if;
 
-  insert into echanges (semaine_id, agent_demandeur_id, agent_cible_id)
-    values (p_semaine_id, v_demandeur, p_agent_cible_id);
+  insert into echanges (semaine_id, agent_demandeur_id, agent_cible_id, semaine_retour_id)
+    values (p_semaine_id, v_demandeur, p_agent_cible_id, p_semaine_retour_id);
 
   if p_agent_cible_id is not null then
     insert into notifications (agent_id, type, message, contexte) values (
       p_agent_cible_id, 'echange_recu',
-      '🔄 ' || coalesce(v_demandeur_nom,'Un agent') || ' vous propose un échange pour la semaine du ' ||
-        to_char(v_semaine.date_debut,'DD/MM') || ' au ' || to_char(v_semaine.date_fin,'DD/MM') || '.',
+      '🔄 ' || coalesce(v_demandeur_nom,'Un agent') || case when p_semaine_retour_id is null
+        then ' vous propose de reprendre sa semaine d''astreinte du ' || to_char(v_semaine.date_debut,'DD/MM') || ' au ' || to_char(v_semaine.date_fin,'DD/MM') || '.'
+        else ' vous propose un échange : vous prenez sa semaine du ' || to_char(v_semaine.date_debut,'DD/MM') || ' au ' || to_char(v_semaine.date_fin,'DD/MM') ||
+          ' et lui donnez la vôtre du ' || to_char(v_retour.date_debut,'DD/MM') || ' au ' || to_char(v_retour.date_fin,'DD/MM') || '.' end,
       jsonb_build_object('semaine_id', p_semaine_id, 'tab', 'echanges')
     );
   end if;
   perform notifier_admins('admin_echange',
-    '🔄 Nouvelle demande d''échange de ' || coalesce(v_demandeur_nom,'un agent') || ' pour la semaine du ' ||
+    case when p_semaine_retour_id is null then '🔄 Nouvelle demande de cession de ' else '🔄 Nouvelle demande d''échange de ' end || coalesce(v_demandeur_nom,'un agent') || ' pour la semaine du ' ||
       to_char(v_semaine.date_debut,'DD/MM') || ' au ' || to_char(v_semaine.date_fin,'DD/MM') || '.',
     jsonb_build_object('semaine_id', p_semaine_id, 'tab', 'admin-echanges'));
 
@@ -1636,8 +1698,8 @@ begin
   select * into v_semaine from semaines where id = v_echange.semaine_id;
   insert into notifications (agent_id, type, message, contexte) values (
     v_echange.agent_demandeur_id, 'echange_refuse',
-    '❌ Votre échange pour la semaine du ' || to_char(v_semaine.date_debut,'DD/MM') || ' au ' ||
-      to_char(v_semaine.date_fin,'DD/MM') || ' a été refusé.',
+    '❌ Votre demande pour la semaine du ' || to_char(v_semaine.date_debut,'DD/MM') || ' au ' ||
+      to_char(v_semaine.date_fin,'DD/MM') || ' a été refusée.',
     jsonb_build_object('semaine_id', v_echange.semaine_id, 'tab', 'echanges')
   );
 
@@ -1652,7 +1714,7 @@ CREATE OR REPLACE FUNCTION public.refuser_echange_semaine_partagee()
  SET search_path TO 'public'
 AS $function$
 begin
-  if new.statut = 'attente' and exists (select 1 from remplacements_jour where semaine_id = new.semaine_id and statut = 'acceptee' and partage) then
+  if new.statut = 'attente' and exists (select 1 from remplacements_jour where semaine_id in (new.semaine_id, new.semaine_retour_id) and statut = 'acceptee' and partage) then
     raise exception 'Cette semaine est partagée entre plusieurs élus : demandez un remplacement jour par jour, ou contactez l''administrateur.';
   end if;
   return new;
@@ -2276,6 +2338,7 @@ create policy semaines_select on public.semaines as permissive for select to pub
 
 -- [declencheurs]
 CREATE TRIGGER trg_normaliser_email_agent BEFORE INSERT OR UPDATE OF email ON public.agents FOR EACH ROW EXECUTE FUNCTION normaliser_email_agent();
+CREATE TRIGGER trg_clore_echanges_semaine_supprimee AFTER DELETE ON public.semaines FOR EACH ROW EXECUTE FUNCTION clore_echanges_semaine_supprimee();
 CREATE TRIGGER trg_appliquer_periodes_nouvelle_semaine AFTER INSERT ON public.semaines FOR EACH ROW EXECUTE FUNCTION appliquer_periodes_nouvelle_semaine();
 CREATE TRIGGER trg_notifier_disponibilite_oui AFTER INSERT OR UPDATE ON public.disponibilites FOR EACH ROW EXECUTE FUNCTION notifier_disponibilite_oui();
 CREATE TRIGGER trg_refuser_reponse_semaine_close BEFORE INSERT OR DELETE OR UPDATE ON public.disponibilites FOR EACH ROW EXECUTE FUNCTION refuser_reponse_semaine_close();
@@ -2371,12 +2434,14 @@ revoke execute on function public.cascade_annulation_remplacements() from public
 grant execute on function public.cascade_annulation_remplacements() to service_role;
 revoke execute on function public.cle_publique_push() from public, anon, authenticated, service_role;
 grant execute on function public.cle_publique_push() to authenticated, service_role;
+revoke execute on function public.clore_echanges_semaine_supprimee() from public, anon, authenticated, service_role;
+grant execute on function public.clore_echanges_semaine_supprimee() to service_role;
 revoke execute on function public.cloturer_remplacements_concurrents() from public, anon, authenticated, service_role;
 grant execute on function public.cloturer_remplacements_concurrents() to service_role;
 revoke execute on function public.current_agent_id() from public, anon, authenticated, service_role;
 grant execute on function public.current_agent_id() to authenticated, service_role;
-revoke execute on function public.demander_echange(p_semaine_id uuid, p_agent_cible_id uuid) from public, anon, authenticated, service_role;
-grant execute on function public.demander_echange(p_semaine_id uuid, p_agent_cible_id uuid) to authenticated, service_role;
+revoke execute on function public.demander_echange(p_semaine_id uuid, p_agent_cible_id uuid, p_semaine_retour_id uuid) from public, anon, authenticated, service_role;
+grant execute on function public.demander_echange(p_semaine_id uuid, p_agent_cible_id uuid, p_semaine_retour_id uuid) to authenticated, service_role;
 revoke execute on function public.demander_remplacement_jour(p_semaine_id uuid, p_date date, p_agent_remplacant_id uuid) from public, anon, authenticated, service_role;
 grant execute on function public.demander_remplacement_jour(p_semaine_id uuid, p_date date, p_agent_remplacant_id uuid) to authenticated, service_role;
 revoke execute on function public.droit_planning_agents_actuel() from public, anon, authenticated, service_role;
