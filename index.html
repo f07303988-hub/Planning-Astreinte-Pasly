@@ -603,6 +603,8 @@
   /* Cibles tactiles : 44 px de haut au moins. Champs en 16 px : en dessous,
      l'iPhone agrandit la page à chaque saisie. */
   button.primary, button.ghost, header.top button, nav.subtabs button, .cal-nav{min-height:44px;}
+  /* iPhone : les champs de date ont une largeur propre et dépassaient du cadre. */
+  input[type=date], input[type=time]{-webkit-appearance:none;appearance:none;min-width:0;}
   .cal-nav, .notif-btn{width:44px;}
   .notif-btn{height:44px;}
   select, input[type=date], input[type=time], input[type=email], input[type=text], input[type=password], textarea{font-size:16px;min-height:44px;}
@@ -831,7 +833,7 @@ const SUPABASE_ANON_KEY = "sb_publishable_ohyUYzHMz4ARxvVhpFwdsQ_pT9XzfeX";
 // Numéro de version affiché sur l'écran de connexion — format AAAA.MM.JJ
 // (date de la dernière modification du fichier), à mettre à jour à
 // chaque modification, aussi mineure soit-elle.
-const APP_VERSION = "2026.12.24f";
+const APP_VERSION = "2026.12.24g";
 
 // Question « Oui / Non » dans une fenêtre de l'application (au lieu de la boîte du navigateur).
 // Renvoie une promesse : true pour Oui ; false pour Non, la touche Échap ou un appui à côté.
@@ -2743,9 +2745,9 @@ async function renderAnnoncesAdmin(view){
       <label for="annonce-message">Message</label>
       <textarea id="annonce-message" maxlength="600" rows="4" style="width:100%;margin-bottom:10px;"></textarea>
       <div style="display:flex;gap:10px;flex-wrap:wrap;">
-        <div style="flex:1 1 150px;"><label for="annonce-style">Présentation</label>
+        <div style="flex:1 1 220px;min-width:0;"><label for="annonce-style">Présentation</label>
           <select id="annonce-style" style="width:100%;">${Object.entries(STYLES_ANNONCE).map(([v, l]) => `<option value="${v}">${escapeHTML(l)}</option>`).join('')}</select></div>
-        <div style="flex:1 1 150px;"><label for="annonce-fin">Affiché jusqu'au</label>
+        <div style="flex:1 1 220px;min-width:0;"><label for="annonce-fin">Affiché jusqu'au</label>
           <input type="date" id="annonce-fin" min="${today}" value="${decalerJours(today, 7)}" style="width:100%;"></div>
       </div>
       <label style="display:flex;align-items:center;gap:10px;min-height:44px;margin-top:8px;cursor:pointer;"><input type="checkbox" id="annonce-alerter" style="width:20px;height:20px;margin:0;flex-shrink:0;"> Envoyer aussi une alerte (cloche et téléphone, sans email)</label>

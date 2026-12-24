@@ -11,7 +11,7 @@
 //     interceptée, elle exige le réseau.
 // Les données gardées sont effacées à la déconnexion (message « vider-donnees »).
 
-const VERSION = '2026-12-24f';
+const VERSION = '2026-12-24g';
 const CACHE_APPLI = 'appli-' + VERSION;
 const CACHE_DONNEES = 'donnees';
 // Même adresse que dans index.html (à changer aux deux endroits).
@@ -23,7 +23,8 @@ const FICHIERS_APPLI = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.pn
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
     const c = await caches.open(CACHE_APPLI);
-    await c.addAll(FICHIERS_APPLI);
+    // « reload » : sans passer par la copie que le téléphone garde jusqu'à 10 minutes.
+    await c.addAll(FICHIERS_APPLI.map(f => new Request(f, { cache: 'reload' })));
     // La bibliothèque est mise de côté dès l'installation : sans elle, l'appli ne
     // s'ouvrait plus hors ligne juste après une mise à jour. CDN injoignable :
     // on reprend la copie de la version précédente.
@@ -82,9 +83,11 @@ self.addEventListener('notificationclick', (e) => {
   })());
 });
 
-async function reseauDabord(requete, nomCache, cleCache) {
+// `options` : { cache: 'no-cache' } pour les fichiers de l'appli, afin qu'une
+// mise à jour soit visible dès l'ouverture suivante (sinon jusqu'à 10 minutes d'attente).
+async function reseauDabord(requete, nomCache, cleCache, options) {
   try {
-    const reponse = await fetch(requete);
+    const reponse = await fetch(requete, options);
     if (reponse && (reponse.ok || reponse.type === 'opaque')) {
       const cache = await caches.open(nomCache);
       cache.put(cleCache || requete, reponse.clone());
@@ -134,6 +137,6 @@ self.addEventListener('fetch', (e) => {
     // Toute ouverture de page (y compris avec le lien de connexion dans l'adresse)
     // retombe sur index.html si le réseau manque.
     const cle = req.mode === 'navigate' ? new Request(new URL('index.html', self.registration.scope)) : req;
-    e.respondWith(reseauDabord(req, CACHE_APPLI, cle));
+    e.respondWith(reseauDabord(req, CACHE_APPLI, cle, { cache: 'no-cache' }));
   }
 });
