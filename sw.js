@@ -11,7 +11,7 @@
 //     interceptée, elle exige le réseau.
 // Les données gardées sont effacées à la déconnexion (message « vider-donnees »).
 
-const VERSION = '2026-12-24e';
+const VERSION = '2026-12-24f';
 const CACHE_APPLI = 'appli-' + VERSION;
 const CACHE_DONNEES = 'donnees';
 // Même adresse que dans index.html (à changer aux deux endroits).
