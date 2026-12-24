@@ -833,7 +833,7 @@ const SUPABASE_ANON_KEY = "sb_publishable_ohyUYzHMz4ARxvVhpFwdsQ_pT9XzfeX";
 // Numéro de version affiché sur l'écran de connexion — format AAAA.MM.JJ
 // (date de la dernière modification du fichier), à mettre à jour à
 // chaque modification, aussi mineure soit-elle.
-const APP_VERSION = "2026.12.24g";
+const APP_VERSION = "2026.12.24h";
 
 // Question « Oui / Non » dans une fenêtre de l'application (au lieu de la boîte du navigateur).
 // Renvoie une promesse : true pour Oui ; false pour Non, la touche Échap ou un appui à côté.
@@ -3591,6 +3591,54 @@ const ACTIONS_SEMAINE = {
   changer: 'Changer de titulaire',
   rappel: 'Renvoyer l\'email de désignation'
 };
+// Envoi du planning d'un mois à la mairie (fonction serveur « planning-mensuel »,
+// qui fixe le destinataire et compose l'email à partir de la base).
+function ouvrirEnvoiMairie(semaines){
+  const auj = new Date();
+  const moisDispo = Array.from({ length: 6 }, (_, i) => new Date(auj.getFullYear(), auj.getMonth() + i, 1)).map(d => {
+    const debut = toISODate(d), fin = toISODate(new Date(d.getFullYear(), d.getMonth() + 1, 0));
+    const lundi1 = toISODate(lundiDeLaSemaine(d));
+    let nb = 0, publiees = 0;
+    for (let l = lundi1; l <= fin; l = decalerJours(l, 7)) { nb++; if (semaines.some(s => s.date_debut === l && s.statut === 'publiee')) publiees++; }
+    return { valeur: debut.slice(0, 7), libelle: monthLabelFR(d.getFullYear(), d.getMonth()), nb, publiees };
+  }).filter((m, i) => i < 2 || m.publiees);
+  const defaut = moisDispo[auj.getDate() >= 15 ? 1 : 0];
+  openModal(`
+    <h3>Envoyer le planning à la mairie</h3>
+    <p class="week-sub">Email à mairie@pasly.fr, avec vous en copie : dates, élu d'astreinte, téléphone et remplacements. Le planning du mois suivant part aussi tout seul le 25.</p>
+    <label for="mairie-mois">Mois</label>
+    <select id="mairie-mois" style="width:100%;">${moisDispo.map(m => `<option value="${m.valeur}" ${m === defaut ? 'selected' : ''}>${escapeHTML(m.libelle)}</option>`).join('')}</select>
+    <p class="week-sub" id="mairie-etat" aria-live="polite" style="margin:10px 0 0;"></p>
+    <div class="msg" id="modal-msg"></div>
+    <div class="modal-actions"><button class="ghost" id="modal-cancel">Annuler</button><button class="primary" id="mairie-envoyer">Envoyer</button></div>`);
+  const sel = document.getElementById('mairie-mois'), msg = document.getElementById('modal-msg');
+  const etat = () => {
+    const m = moisDispo.find(x => x.valeur === sel.value), reste = m.nb - m.publiees;
+    document.getElementById('mairie-etat').textContent = reste
+      ? `⚠️ ${reste} semaine${reste > 1 ? 's' : ''} sur ${m.nb} non publiée${reste > 1 ? 's' : ''} : la mairie verra « À pourvoir ».`
+      : `✓ Les ${m.nb} semaines sont publiées.`;
+    msg.textContent = '';
+  };
+  sel.addEventListener('change', etat);
+  etat();
+  document.getElementById('modal-cancel').addEventListener('click', closeModal);
+  document.getElementById('mairie-envoyer').addEventListener('click', async (e) => {
+    await withLoading(e.currentTarget, 'Envoi…', async () => {
+      let erreur = null;
+      try {
+        const { data, error } = await sb.functions.invoke('planning-mensuel', { body: { mois: sel.value } });
+        if (error) {
+          erreur = 'connexion au serveur impossible';
+          try { erreur = (await error.context.json()).erreur || erreur; } catch (e2) {}
+        } else if (!data || !data.envoye) erreur = (data && data.erreur) || 'réponse inattendue du serveur';
+      } catch (err) { erreur = 'erreur réseau'; }
+      if (erreur) { msg.textContent = 'Envoi impossible : ' + erreur; msg.className = 'msg err'; return; }
+      closeModal();
+      showToast('Planning envoyé à la mairie.', 'success');
+    });
+  });
+}
+
 async function renderPlanningAdmin(view){
   const { data: semainesToutes, error } = await sb.from('semaines').select('*').order('date_debut');
   if (error) { view.innerHTML = '<div class="card"><div class="empty">Erreur de chargement des semaines.</div></div>'; return; }
@@ -3642,10 +3690,12 @@ async function renderPlanningAdmin(view){
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="ghost" id="btn-toggle-vue">Vue liste</button>
           <button class="ghost" id="btn-imprimer">Imprimer / PDF</button>
+          <button class="ghost" id="btn-mairie">Envoyer à la mairie</button>
         </div>
       </div>` + renderMonthCalendarHTML(publieesSeulement, planByWeek, agentByIdTous, state.agent.id, remplacantsParDate, evenementsParDate, planningAgentsParDate);
     document.getElementById('btn-toggle-vue').addEventListener('click', () => { state.planningVue = 'liste'; renderView(); });
     document.getElementById('btn-imprimer').addEventListener('click', () => window.print());
+    document.getElementById('btn-mairie').addEventListener('click', () => ouvrirEnvoiMairie(semainesToutes));
     brancherNavigationCalendrier(view);
     return;
   }
@@ -3750,6 +3800,7 @@ async function renderPlanningAdmin(view){
           ${aPublierEnLot.length ? `<button class="primary no-print" id="btn-publier-tout">Publier les ${aPublierEnLot.length} propositions</button>` : ''}
           <button class="ghost" id="btn-toggle-vue">Vue calendrier</button>
           <button class="ghost" id="btn-imprimer">Imprimer / PDF</button>
+          <button class="ghost" id="btn-mairie">Envoyer à la mairie</button>
         </div>
       </div>` + semaines.map(ligneSemaine).join('') + `</div>` +
     (passees.length ? `
@@ -3760,6 +3811,7 @@ async function renderPlanningAdmin(view){
 
   document.getElementById('btn-toggle-vue').addEventListener('click', () => { state.planningVue = 'calendrier'; renderView(); });
   document.getElementById('btn-imprimer').addEventListener('click', () => window.print());
+    document.getElementById('btn-mairie').addEventListener('click', () => ouvrirEnvoiMairie(semainesToutes));
 
   const btnHist = document.getElementById('btn-toggle-historique');
   if (btnHist) btnHist.addEventListener('click', () => { state.showHistoriqueAdmin = !state.showHistoriqueAdmin; renderView(); });
