@@ -819,7 +819,7 @@ const SUPABASE_ANON_KEY = "sb_publishable_ohyUYzHMz4ARxvVhpFwdsQ_pT9XzfeX";
 // Numéro de version affiché sur l'écran de connexion — format AAAA.MM.JJ
 // (date de la dernière modification du fichier), à mettre à jour à
 // chaque modification, aussi mineure soit-elle.
-const APP_VERSION = "2026.12.24b";
+const APP_VERSION = "2026.12.24c";
 
 // Question « Oui / Non » dans une fenêtre de l'application (au lieu de la boîte du navigateur).
 // Renvoie une promesse : true pour Oui ; false pour Non, la touche Échap ou un appui à côté.
@@ -3137,14 +3137,7 @@ async function renderPlanningAgent(view){
       </div>
       ${mine ? `
         <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end;" data-semaine="${escapeHTML(s.id)}">
-          <div style="display:${partagee ? 'none' : 'flex'};gap:6px;flex-wrap:wrap;align-items:center;">
-            <select data-role="echange-cible">
-              <option value="">Échanger toute la semaine avec…</option>
-              <option value="__ouvert__">Ouvert à tous (pas de préférence)</option>
-              ${autres.map(a => `<option value="${escapeHTML(a.id)}">${escapeHTML(a.nom)}</option>`).join('')}
-            </select>
-            <button class="ghost" data-role="echange-btn">Proposer</button>
-          </div>
+          ${partagee ? '' : `<button class="ghost" data-role="ceder" style="width:100%;">Céder ou échanger ma semaine</button>`}
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
             <input type="date" data-role="remplacement-date" min="${escapeHTML(s.date_debut)}" max="${escapeHTML(s.date_fin)}" title="Jour à remplacer">
             <select data-role="remplacement-cible">
@@ -3165,18 +3158,89 @@ async function renderPlanningAgent(view){
 
   document.getElementById('btn-imprimer').addEventListener('click', () => window.print());
 
-  view.querySelectorAll('[data-role=echange-btn]').forEach(btn => {
-    btn.addEventListener('click', async (e) => {
-      const wrap = btn.closest('[data-semaine]');
-      const semaineId = wrap.dataset.semaine;
-      const choix = wrap.querySelector('[data-role=echange-cible]').value;
-      if (!choix) { showToast('Choisissez d\'abord une option.', 'error'); return; }
-      const cibleId = choix === '__ouvert__' ? null : choix;
-      await withLoading(e.currentTarget, 'Envoi…', async () => {
-        const { error } = await sb.rpc('demander_echange', { p_semaine_id: semaineId, p_agent_cible_id: cibleId });
-        if (error) { showToast('Erreur : ' + error.message, 'error'); return; }
-        showToast(cibleId ? 'Demande d\'échange envoyée.' : 'Demande ouverte publiée — visible par tous les agents éligibles.', 'success');
-        renderView();
+  // Céder sa semaine (rien en retour) ou l'échanger contre une semaine précise
+  // d'un autre élu. Le serveur revérifie tout (demander_echange).
+  view.querySelectorAll('[data-role=ceder]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const maSemaine = (semainesToutes||[]).find(s => s.id === btn.closest('[data-semaine]').dataset.semaine);
+      if (!maSemaine) return;
+      const autres = agents.filter(a => a.id !== state.agent.id && a.eligible_astreinte !== false && a.role !== 'lecteur');
+      const idsAutres = new Set(autres.map(a => a.id));
+      // Semaines échangeables : publiées, pas commencées, non partagées, tenues par un élu qui peut prendre la mienne.
+      const possibles = (semainesToutes||[]).filter(s => s.date_debut > today && planByWeek[s.id] && idsAutres.has(planByWeek[s.id].agent_id)
+        && !(remplacementsParSemaine[s.id]||[]).some(r => r.partage));
+      const commencee = maSemaine.date_debut <= today;
+      const echangePossible = !commencee && possibles.length > 0;
+      openModal(`
+        <h3>Ma semaine du ${escapeHTML(formatDateFR(maSemaine.date_debut))} au ${escapeHTML(formatDateFR(maSemaine.date_fin))}</h3>
+        <div class="dispo-choix" role="group" aria-label="Type de demande">
+          <button type="button" data-mode="echange" aria-pressed="${echangePossible}" ${echangePossible ? '' : 'disabled'}>Échanger</button>
+          <button type="button" data-mode="cession" aria-pressed="${!echangePossible}">Céder</button>
+        </div>
+        <div data-zone="echange" class="${echangePossible ? '' : 'hidden'}" style="margin-top:12px;">
+          <label for="echange-retour">Semaine que je prends en retour</label>
+          <select id="echange-retour" style="width:100%;">
+            <option value="">— choisir —</option>
+            ${possibles.map(s => `<option value="${escapeHTML(s.id)}">${escapeHTML(formatDateFR(s.date_debut) + ' au ' + formatDateFR(s.date_fin) + ' — ' + agentById[planByWeek[s.id].agent_id].nom)}</option>`).join('')}
+          </select>
+        </div>
+        <div data-zone="cession" class="${echangePossible ? 'hidden' : ''}" style="margin-top:12px;">
+          <label for="cession-cible">Élu qui reprendrait ma semaine</label>
+          <select id="cession-cible" style="width:100%;">
+            <option value="">— choisir —</option>
+            <option value="__ouvert__">Demander à tous les élus</option>
+            ${autres.map(a => `<option value="${escapeHTML(a.id)}">${escapeHTML(a.nom)}</option>`).join('')}
+          </select>
+        </div>
+        <p class="week-sub" id="ceder-resume" aria-live="polite" style="margin:10px 0 0;"></p>
+        <div class="msg" id="modal-msg"></div>
+        <div class="modal-actions">
+          <button class="ghost" id="modal-cancel">Annuler</button>
+          <button class="primary" id="ceder-valider">Envoyer la demande</button>
+        </div>
+      `);
+      let mode = echangePossible ? 'echange' : 'cession';
+      const selRetour = document.getElementById('echange-retour'), selCible = document.getElementById('cession-cible');
+      const mmsg = document.getElementById('modal-msg');
+      const retourChoisi = () => possibles.find(s => s.id === selRetour.value) || null;
+      const periode = s => formatDateFR(s.date_debut) + ' au ' + formatDateFR(s.date_fin);
+      const resumer = () => {
+        const s = retourChoisi();
+        const nomCible = (agentById[selCible.value] || {}).nom;
+        document.getElementById('ceder-resume').textContent = mode === 'echange'
+          ? (s ? `Vous donnez la semaine du ${periode(maSemaine)} à ${agentById[planByWeek[s.id].agent_id].nom} et prenez la sienne, du ${periode(s)}. Rien ne change tant que la demande n'est pas acceptée.`
+            : 'Vous donnez votre semaine et prenez celle d\'un autre élu.')
+          : (selCible.value === '__ouvert__' ? 'Tous les élus concernés reçoivent un email. Le premier qui accepte reprend votre semaine.'
+            : nomCible ? `${nomCible} reprendra votre semaine si la demande est acceptée. Vous n'en prenez pas en retour.`
+            : 'Un autre élu reprend votre semaine, sans que vous en preniez une en retour.')
+            + (commencee ? ' Cette semaine a commencé : elle ne peut plus être échangée.' : '');
+      };
+      document.querySelectorAll('#modal-content [data-mode]').forEach(b => b.addEventListener('click', () => {
+        mode = b.dataset.mode;
+        document.querySelectorAll('#modal-content [data-mode]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+        document.querySelectorAll('#modal-content [data-zone]').forEach(z => z.classList.toggle('hidden', z.dataset.zone !== mode));
+        mmsg.textContent = '';
+        resumer();
+      }));
+      [selRetour, selCible].forEach(x => x.addEventListener('change', () => { mmsg.textContent = ''; resumer(); }));
+      resumer();
+      document.getElementById('modal-cancel').addEventListener('click', closeModal);
+      document.getElementById('ceder-valider').addEventListener('click', async (e) => {
+        const retour = mode === 'echange' ? retourChoisi() : null;
+        if (mode === 'echange' ? !retour : !selCible.value) {
+          mmsg.textContent = mode === 'echange' ? 'Choisissez la semaine à prendre en retour.' : 'Choisissez un élu, ou « Demander à tous les élus ».';
+          mmsg.className = 'msg err';
+          return;
+        }
+        const params = { p_semaine_id: maSemaine.id, p_agent_cible_id: retour ? planByWeek[retour.id].agent_id : (selCible.value === '__ouvert__' ? null : selCible.value) };
+        if (retour) params.p_semaine_retour_id = retour.id;
+        await withLoading(e.currentTarget, 'Envoi…', async () => {
+          const { error } = await sb.rpc('demander_echange', params);
+          if (error) { mmsg.textContent = 'Demande impossible : ' + error.message; mmsg.className = 'msg err'; return; }
+          closeModal();
+          showToast(params.p_agent_cible_id ? 'Demande envoyée à ' + agentById[params.p_agent_cible_id].nom + '.' : 'Demande envoyée à tous les élus concernés.', 'success');
+          renderView();
+        });
       });
     });
   });
@@ -3218,6 +3282,18 @@ async function renderPlanningAgent(view){
 // Accepter/refuser passe par les fonctions serveur dédiées, qui
 // revalident tout avant d'agir (plus de mise à jour directe).
 // =========================================================
+// Cession (rien en retour) ou échange contre une semaine : libellés communs aux
+// écrans élu et administrateur. semaineById : semaines lisibles, pour le retour.
+const STATUTS_DEMANDE = { attente: 'en attente', acceptee: 'acceptée', refusee: 'close' };
+function titreDemandeSemaine(e, semaineById){
+  if (!e.semaine_retour_id) return 'Cession — ' + weekLabel(e.semaines).toLowerCase();
+  const retour = semaineById[e.semaine_retour_id];
+  return 'Échange — ' + weekLabel(e.semaines).toLowerCase() + ' contre ' + (retour ? weekLabel(retour).toLowerCase() : 'une semaine supprimée');
+}
+async function fetchSemaineById(){
+  const { data } = await sb.from('semaines').select('*');
+  return Object.fromEntries((data||[]).map(s => [s.id, s]));
+}
 async function renderEchangesAgent(view){
   // Plus de filtre .or() côté client : les RLS déterminent déjà exactement
   // quelles lignes sont visibles (les miennes, celles qui me ciblent, et
@@ -3232,10 +3308,11 @@ async function renderEchangesAgent(view){
     (r.agent_demandeur_id === state.agent.id || r.agent_remplacant_id === state.agent.id || (!r.agent_remplacant_id && r.statut === 'attente')));
   const agents = await fetchAgentsAvecInactifs();
   const agentById = Object.fromEntries(agents.map(a => [a.id, a]));
+  const semaineById = await fetchSemaineById();
   const jePeuxPrendre = state.agent.eligible_astreinte !== false && state.agent.role !== 'lecteur';
 
   const echangesHTML = (!echanges || echanges.length === 0)
-    ? '<div class="empty">Aucune demande d\'échange.</div>'
+    ? '<div class="empty">Aucune demande. Pour céder ou échanger une semaine, allez dans « Planning ».</div>'
     : echanges.map(e => {
     const demandeur = agentById[e.agent_demandeur_id] || { nom: 'Agent inconnu' };
     const cible = e.agent_cible_id ? (agentById[e.agent_cible_id] || { nom: 'Agent inconnu' }) : null;
@@ -3247,8 +3324,11 @@ async function renderEchangesAgent(view){
     return `
     <div class="week-row" data-cible-semaine="${escapeHTML(e.semaine_id)}">
       <div>
-        <div class="week-label">${escapeHTML(weekLabel(e.semaines))}</div>
-        <div class="week-sub">${escapeHTML(demandeur.nom)} → ${cibleLabel} <span class="pill ${statutPill}">${escapeHTML(e.statut)}</span></div>
+        <div class="week-label">${escapeHTML(titreDemandeSemaine(e, semaineById))}</div>
+        <div class="week-sub">${escapeHTML(demandeur.nom)} → ${cibleLabel} <span class="pill ${statutPill}">${escapeHTML(STATUTS_DEMANDE[e.statut] || e.statut)}</span></div>
+        ${jeSuisCible ? `<div class="week-sub">${e.semaine_retour_id && semaineById[e.semaine_retour_id]
+          ? `Vous prenez la semaine du ${escapeHTML(formatDateFR(e.semaines.date_debut))} et donnez la vôtre, du ${escapeHTML(formatDateFR(semaineById[e.semaine_retour_id].date_debut))}.`
+          : 'Vous reprendriez cette semaine, sans en donner une en retour.'}</div>` : ''}
       </div>
       ${jeSuisCible ? `
         <div style="display:flex;gap:6px;">
@@ -3280,7 +3360,7 @@ async function renderEchangesAgent(view){
     <div class="week-row" data-cible-semaine="${escapeHTML(r.semaine_id)}">
       <div>
         <div class="week-label">${escapeHTML(formatDateFR(r.date))} <span class="week-sub" style="font-weight:normal;">(${escapeHTML(weekLabel(r.semaines))})</span></div>
-        <div class="week-sub">${escapeHTML(demandeur.nom)} → ${cibleLabel} <span class="pill ${statutPill}">${escapeHTML(r.statut)}</span></div>
+        <div class="week-sub">${escapeHTML(demandeur.nom)} → ${cibleLabel} <span class="pill ${statutPill}">${escapeHTML(STATUTS_DEMANDE[r.statut] || r.statut)}</span></div>
       </div>
       ${jeSuisCible ? `
         <div style="display:flex;gap:6px;">
@@ -3298,7 +3378,7 @@ async function renderEchangesAgent(view){
     </div>`;
   }).join('');
 
-  view.innerHTML = `<div class="card"><h3>Demandes d'échange (semaine complète)</h3>${echangesHTML}</div>` +
+  view.innerHTML = `<div class="card"><h3>Semaines à céder ou à échanger</h3>${echangesHTML}</div>` +
     `<div class="card"><h3>Remplacements d'un jour</h3>${remplacementsHTML}</div>`;
 
   view.querySelectorAll('[data-role=accepter],[data-role=refuser],[data-role=annuler]').forEach(btn => {
@@ -3307,13 +3387,21 @@ async function renderEchangesAgent(view){
       const fnParRole = { accepter: 'accepter_echange', refuser: 'refuser_echange', annuler: 'annuler_echange' };
       const labelParRole = { accepter: 'Acceptation…', refuser: 'Refus…', annuler: 'Annulation…' };
       const fn = fnParRole[btn.dataset.role];
-      await withLoading(e.currentTarget, labelParRole[btn.dataset.role], async () => {
+      const bouton = e.currentTarget;
+      const demande = (echanges||[]).find(x => x.id === id);
+      if (btn.dataset.role === 'accepter' && demande) {
+        const retour = semaineById[demande.semaine_retour_id];
+        if (!await confirmer('Prendre l\'astreinte de la ' + weekLabel(demande.semaines).toLowerCase() + ' ?' +
+          (retour ? '\n\nEn échange, ' + (agentById[demande.agent_demandeur_id] || { nom: 'l\'autre élu' }).nom + ' assure la vôtre : ' + weekLabel(retour).toLowerCase() + '.' : '') +
+          '\n\nLe planning change immédiatement.')) return;
+      }
+      await withLoading(bouton, labelParRole[btn.dataset.role], async () => {
         const { data, error } = await sb.rpc(fn, { p_echange_id: id });
         if (error) { showToast('Erreur : ' + error.message, 'error'); return; }
-        const messages = { accepter: 'Échange accepté.', refuser: 'Échange refusé.', annuler: 'Demande annulée.' };
+        const messages = { accepter: 'C\'est accepté : le planning est à jour.', refuser: 'Demande refusée.', annuler: 'Demande annulée.' };
         let msg = messages[btn.dataset.role];
         if (btn.dataset.role === 'accepter' && data && data.remplacements_annules > 0) {
-          msg += ` Attention : ${data.remplacements_annules} ${accord(data.remplacements_annules, 'remplacement(s) ponctuel(s) prévu(s)')} sur cette semaine ${data.remplacements_annules > 1 ? 'ont été annulés' : 'a été annulé'} (à renégocier si besoin).`;
+          msg += ` Attention : ${data.remplacements_annules} ${accord(data.remplacements_annules, 'remplacement(s) ponctuel(s) prévu(s)')} ${data.remplacements_annules > 1 ? 'ont été annulés' : 'a été annulé'} (à renégocier si besoin).`;
         }
         showToast(msg, 'success');
         renderView();
@@ -4196,6 +4284,8 @@ async function renderEchangesAdmin(view){
   const agents = await fetchAgentsAvecInactifs();
   const agentById = Object.fromEntries(agents.map(a => [a.id, a]));
 
+  const semaineById = await fetchSemaineById();
+
   // Filtre optionnel, activé depuis le raccourci "Examiner" du tableau de
   // bord (À traiter → échanges/remplacements en attente) — se
   // réinitialise dès qu'on quitte l'onglet via la navigation normale.
@@ -4204,7 +4294,7 @@ async function renderEchangesAdmin(view){
   const remplacementsAffiches = filtreActif ? (remplacements||[]).filter(r => r.statut === 'attente') : (remplacements||[]);
 
   const echangesHTML = (echangesAffiches.length === 0)
-    ? '<div class="empty">Aucune demande d\'échange.</div>'
+    ? '<div class="empty">Aucune demande.</div>'
     : echangesAffiches.map(e => {
     const demandeur = agentById[e.agent_demandeur_id] || { nom: 'Agent inconnu' };
     const cibleLabel = e.agent_cible_id ? escapeHTML((agentById[e.agent_cible_id] || { nom: 'Agent inconnu' }).nom) : (e.statut === 'attente' ? 'ouvert à tous' : 'annulée par le demandeur');
@@ -4213,8 +4303,8 @@ async function renderEchangesAdmin(view){
     return `
     <div class="week-row" data-cible-semaine="${escapeHTML(e.semaine_id)}">
       <div>
-        <div class="week-label">${escapeHTML(weekLabel(e.semaines))}</div>
-        <div class="week-sub">${escapeHTML(demandeur.nom)} → ${cibleLabel} <span class="pill ${statutPill}">${escapeHTML(e.statut)}</span>${traite}</div>
+        <div class="week-label">${escapeHTML(titreDemandeSemaine(e, semaineById))}</div>
+        <div class="week-sub">${escapeHTML(demandeur.nom)} → ${cibleLabel} <span class="pill ${statutPill}">${escapeHTML(STATUTS_DEMANDE[e.statut] || e.statut)}</span>${traite}</div>
       </div>
       <button class="ghost" data-role="suppr" data-id="${escapeHTML(e.id)}">Supprimer</button>
     </div>`;
@@ -4231,7 +4321,7 @@ async function renderEchangesAdmin(view){
     <div class="week-row" data-cible-semaine="${escapeHTML(r.semaine_id)}">
       <div>
         <div class="week-label">${escapeHTML(formatDateFR(r.date))} <span class="week-sub" style="font-weight:normal;">(${escapeHTML(weekLabel(r.semaines))})</span></div>
-        <div class="week-sub">${escapeHTML(demandeur.nom)} → ${cibleLabel} <span class="pill ${statutPill}">${escapeHTML(r.statut)}</span>${traite}</div>
+        <div class="week-sub">${escapeHTML(demandeur.nom)} → ${cibleLabel} <span class="pill ${statutPill}">${escapeHTML(STATUTS_DEMANDE[r.statut] || r.statut)}</span>${traite}</div>
       </div>
       <button class="ghost" data-role="suppr-r" data-id="${escapeHTML(r.id)}">Supprimer</button>
     </div>`;
@@ -4243,7 +4333,7 @@ async function renderEchangesAdmin(view){
   </div>` : '';
 
   view.innerHTML = banniereFiltre +
-    `<div class="card"><h3>${filtreActif ? 'Échanges en attente' : 'Toutes les demandes d\'échange'} (semaine complète)</h3>${echangesHTML}</div>` +
+    `<div class="card"><h3>${filtreActif ? 'Cessions et échanges en attente' : 'Cessions et échanges de semaine'}</h3>${echangesHTML}</div>` +
     `<div class="card"><h3>${filtreActif ? 'Remplacements en attente' : 'Tous les remplacements d\'un jour'}</h3>${remplacementsHTML}</div>`;
 
   const btnEffacerFiltreEch = document.getElementById('btn-effacer-filtre-echanges');
@@ -4251,7 +4341,7 @@ async function renderEchangesAdmin(view){
 
   view.querySelectorAll('[data-role=suppr]').forEach(btn => {
     btn.addEventListener('click', async (e) => {
-      if (!await confirmer('Supprimer cette demande d\'échange ?')) return;
+      if (!await confirmer('Supprimer cette demande ?')) return;
       await withLoading(e.currentTarget, 'Suppression…', async () => {
         const { error } = await sb.from('echanges').delete().eq('id', btn.dataset.id);
         if (error) { showToast('Erreur : ' + error.message, 'error'); return; }
@@ -4670,7 +4760,7 @@ async function renderDashboardAdmin(view){
     (prochaineOuverte ? carte(reponduIds.size + ' / ' + eligibles.length, 'Réponses reçues') : '') +
     carte(nonRepondants.length, 'Agents à relancer') +
     carte(totalAnomalies, 'Anomalies') +
-    carte((echangesAttente||[]).length, 'Échanges en attente') +
+    carte((echangesAttente||[]).length, 'Cessions ou échanges en attente') +
     carte((remplacementsAttente||[]).length, 'Remplacements en attente') +
     `</div>`;
 
@@ -4700,11 +4790,12 @@ async function renderDashboardAdmin(view){
       <button class="ghost" data-dash-relancer="${escapeHTML(prochaineOuverte.id)}">Relancer</button>
     </div>`;
   }
+  const semaineByIdDash = Object.fromEntries((semainesToutesRaw||[]).map(s => [s.id, s]));
   (echangesAttente||[]).forEach(e => {
     const demandeur = agentById[e.agent_demandeur_id];
     const cible = e.agent_cible_id ? agentById[e.agent_cible_id] : null;
     aTraiterItems += `<div class="dash-item">
-      <div><strong>🔄 Échange — ${escapeHTML(weekLabel(e.semaines))}</strong><div class="week-sub">${escapeHTML(demandeur?demandeur.nom:'Agent inconnu')} → ${cible?escapeHTML(cible.nom):'ouvert à tous'}</div></div>
+      <div><strong>🔄 ${escapeHTML(titreDemandeSemaine(e, semaineByIdDash))}</strong><div class="week-sub">${escapeHTML(demandeur?demandeur.nom:'Agent inconnu')} → ${cible?escapeHTML(cible.nom):'ouvert à tous'}</div></div>
       <button class="ghost" data-dash-tab="admin-echanges" data-dash-filtre="attente">Examiner</button>
     </div>`;
   });
