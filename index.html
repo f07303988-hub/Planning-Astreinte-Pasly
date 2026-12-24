@@ -787,9 +787,31 @@
   </header>
 
   <main>
+    <style>
+      /* Message de fêtes : neige pendant une quinzaine de secondes à l'ouverture. */
+      #neige{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:700;}
+      #neige i{position:absolute;top:-30px;font-style:normal;line-height:1;color:#8FB0CF;opacity:0;animation:neige-chute linear 1 both;}
+      @keyframes neige-chute{0%{transform:translate(0,0) rotate(0);opacity:0;}8%{opacity:.85;}50%{transform:translate(18px,52vh) rotate(140deg);}90%{opacity:.7;}100%{transform:translate(-12px,106vh) rotate(280deg);opacity:0;}}
+      .pere-noel-bras{transform-origin:61px 76px;animation:pere-noel-salut 1s ease-in-out 6 alternate;}
+      @keyframes pere-noel-salut{from{transform:rotate(-8deg);}to{transform:rotate(12deg);}}
+      @media (prefers-reduced-motion:reduce){#neige{display:none;}.pere-noel-bras{animation:none;}}
+      @media print{#neige{display:none;}}
+    </style>
     <div id="bandeau-fetes" class="no-print" hidden style="background:var(--white);border:1px solid var(--stone-dark);border-left:4px solid var(--tuile);border-radius:var(--radius);padding:10px 4px 10px 14px;margin-bottom:14px;">
       <div style="display:flex;align-items:flex-start;gap:6px;">
-        <p style="flex:1;margin:0;padding:4px 0;font-size:.92rem;line-height:1.45;">🎄 <strong>Joyeuses fêtes !</strong> Merci à tous pour votre engagement au service de Pasly, et une pensée pour ceux qui assurent l'astreinte.<br><span style="color:var(--gris);font-size:.84rem;">François Liéveaux</span></p>
+        <svg viewBox="0 0 88 96" width="72" height="79" aria-hidden="true" style="flex-shrink:0;margin:2px 4px 0 -4px;">
+          <path d="M14 96c0-22 11-32 26-32s26 10 26 32z" fill="#C1322B"/>
+          <path d="M36 66h8v30h-8z" fill="#fff"/>
+          <g class="pere-noel-bras"><path d="M61 76c6-4 9-11 10-19" fill="none" stroke="#C1322B" stroke-width="9" stroke-linecap="round"/><circle cx="71.5" cy="51" r="5.5" fill="#3F5C48"/><path d="M66 58h11" stroke="#fff" stroke-width="5" stroke-linecap="round"/></g>
+          <circle cx="40" cy="43" r="17" fill="#F3C9A8"/>
+          <path d="M22 42c0 26 8 37 18 37s18-11 18-37c-3 6-8 7-11 6-4-2-10-2-14 0-3 1-8 0-11-6z" fill="#fff" stroke="#E4DECF" stroke-width="1"/>
+          <path d="M31 50c3-4 7-4 9-1 2-3 6-3 9 1-3 3-7 3-9 1-2 2-6 2-9-1z" fill="#EFE9DB"/>
+          <circle cx="33.5" cy="40" r="2" fill="#242019"/><circle cx="46.5" cy="40" r="2" fill="#242019"/>
+          <circle cx="40" cy="45.5" r="3" fill="#E08A72"/>
+          <path d="M22 31C24 12 40 4 58 14c6 3 9 9 9 15l-5 1c-1-5-3-8-6-9l2 10z" fill="#C1322B"/>
+          <path d="M22 32h36" stroke="#fff" stroke-width="8" stroke-linecap="round"/><circle cx="64.5" cy="32" r="5" fill="#fff" stroke="#E4DECF" stroke-width="1"/>
+        </svg>
+        <p style="flex:1;margin:0;padding:4px 0;font-size:.92rem;line-height:1.45;"><strong>Joyeuses fêtes !</strong> Merci à tous pour votre engagement au service de Pasly, et une pensée pour ceux qui assurent l'astreinte.<br><span style="color:var(--gris);font-size:.84rem;">François Liéveaux</span></p>
         <button type="button" id="bandeau-fetes-fermer" aria-label="Fermer le message" style="background:none;border:none;width:44px;height:44px;font-size:1.3rem;line-height:1;color:var(--gris);cursor:pointer;flex-shrink:0;">×</button>
       </div>
     </div>
@@ -6200,8 +6222,24 @@ initAuth();
     var d = new Date(), jour = d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
     if (ferme || jour < 20261224 || jour > 20270103) return;
     b.hidden = false;
+    // Flocons : placés dans #app, ils tombent quand l'appli s'affiche, une seule
+    // fois, et laissent passer les touchers (pointer-events:none).
+    var neige = document.createElement('div');
+    neige.id = 'neige';
+    neige.setAttribute('aria-hidden', 'true');
+    for (var i = 0; i < 32; i++) {
+      var f = document.createElement('i');
+      f.textContent = '❄\uFE0E';
+      f.style.left = (i * 37 % 100) + '%';
+      f.style.fontSize = (12 + i * 7 % 15) + 'px';
+      f.style.animationDuration = (6 + i * 3 % 5) + 's';
+      f.style.animationDelay = (i * 0.25) + 's';
+      neige.appendChild(f);
+    }
+    document.getElementById('app').appendChild(neige);
     document.getElementById('bandeau-fetes-fermer').addEventListener('click', function () {
       b.hidden = true;
+      neige.remove();
       try { localStorage.setItem(cle, '1'); } catch (e) {}
     });
   } catch (e) { console.warn('Message de fêtes non affiché', e); }
