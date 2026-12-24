@@ -594,12 +594,6 @@
   .annonce h3{font-size:1.02rem;margin:0 0 3px;overflow-wrap:anywhere;}
   .annonce p{margin:0;font-size:.94rem;line-height:1.45;white-space:pre-line;overflow-wrap:anywhere;}
   .annonce .annonce-lu{margin-top:10px;width:100%;}
-  /* Message de fêtes : neige pendant une quinzaine de secondes à l'ouverture. */
-  #neige{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:700;}
-  #neige i{position:absolute;top:-30px;font-style:normal;line-height:1;color:#8FB0CF;opacity:0;animation:neige-chute linear 1 both;}
-  @keyframes neige-chute{0%{transform:translate(0,0) rotate(0);opacity:0;}8%{opacity:.85;}50%{transform:translate(18px,52vh) rotate(140deg);}90%{opacity:.7;}100%{transform:translate(-12px,106vh) rotate(280deg);opacity:0;}}
-  @media (prefers-reduced-motion:reduce){#neige{display:none;}}
-  @media print{#neige{display:none;}}
 
   /* Qui est disponible ? */
   .qed-filtre.active{background:var(--navy);color:var(--white);border-color:var(--navy);}
@@ -2539,7 +2533,7 @@ sb.auth.onAuthStateChange((event, session) => {
     if (memePersonneAffichee(session)) { state.session = session; return; }
     initAuth();
   }
-  if (event === 'SIGNED_OUT') { state.session = null; state.agent = null; state.isAdmin = false; document.getElementById('annonces').innerHTML = ''; document.getElementById('neige')?.remove(); showLogin(); }
+  if (event === 'SIGNED_OUT') { state.session = null; state.agent = null; state.isAdmin = false; document.getElementById('annonces').innerHTML = ''; showLogin(); }
 });
 function memePersonneAffichee(session){
   const email = session && session.user && session.user.email;
@@ -2689,17 +2683,6 @@ function annonceHTML(a, avecBouton){
     ${avecBouton ? '<button type="button" class="ghost annonce-lu">J\'ai lu</button>' : ''}
   </section>`;
 }
-let neigeTombee = false;   // une seule fois par ouverture de l'appli
-function faireTomberLaNeige(){
-  if (neigeTombee) return;
-  neigeTombee = true;
-  const neige = document.createElement('div');
-  neige.id = 'neige';
-  neige.setAttribute('aria-hidden', 'true');
-  neige.innerHTML = Array.from({ length: 32 }, (_, i) =>
-    `<i style="left:${i * 37 % 100}%;font-size:${12 + i * 7 % 15}px;animation-duration:${6 + i * 3 % 5}s;animation-delay:${i * 0.25}s;">❄\uFE0E</i>`).join('');
-  document.getElementById('app').appendChild(neige);
-}
 async function afficherAnnonces(){
   const zone = document.getElementById('annonces');
   try {
@@ -2713,8 +2696,6 @@ async function afficherAnnonces(){
     const dejaLues = new Set((lues||[]).map(l => l.annonce_id));
     const aLire = (annonces||[]).filter(a => !dejaLues.has(a.id));
     zone.innerHTML = aLire.map(a => annonceHTML(a, true)).join('');
-    if (aLire.some(a => a.style === 'fetes')) faireTomberLaNeige();
-    else document.getElementById('neige')?.remove();
     zone.querySelectorAll('.annonce-lu').forEach(btn => btn.addEventListener('click', async () => {
       const bloc = btn.closest('[data-annonce]');
       btn.disabled = true;
@@ -2723,7 +2704,6 @@ async function afficherAnnonces(){
       catch (e) { err = e; }
       if (err) { btn.disabled = false; showToast('Lecture non enregistrée : vérifiez votre connexion et réessayez.', 'error'); return; }
       bloc.remove();
-      if (!zone.querySelector('.annonce.fetes')) document.getElementById('neige')?.remove();
     }));
   } catch (e) { console.warn('Messages non affichés', e); }
 }
