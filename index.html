@@ -361,6 +361,8 @@
   .dispo-choix button[aria-pressed="true"]::before{content:'✓ ';}
   .dispo-choix button:focus-visible{outline:3px solid var(--ocre);outline-offset:2px;}
   .dispo-choix button:disabled{opacity:.6;cursor:default;}
+  .effacer-reponse{align-self:flex-start;background:none;border:none;padding:0 2px;min-height:44px;font:inherit;font-size:.88rem;color:var(--navy);text-decoration:underline;cursor:pointer;}
+  .effacer-reponse:disabled{opacity:.6;}
   .dispo-jours{display:grid;grid-template-columns:1fr 1fr;gap:4px 14px;width:100%;}
   .dispo-jours button{grid-column:1/-1;min-height:44px;}
   .login-ou{
@@ -837,7 +839,7 @@ const SUPABASE_ANON_KEY = "sb_publishable_ohyUYzHMz4ARxvVhpFwdsQ_pT9XzfeX";
 // Numéro de version affiché sur l'écran de connexion — format AAAA.MM.JJ
 // (date de la dernière modification du fichier), à mettre à jour à
 // chaque modification, aussi mineure soit-elle.
-const APP_VERSION = "2026.12.24d";
+const APP_VERSION = "2026.12.24e";
 
 // Question « Oui / Non » dans une fenêtre de l'application (au lieu de la boîte du navigateur).
 // Renvoie une promesse : true pour Oui ; false pour Non, la touche Échap ou un appui à côté.
@@ -2593,7 +2595,7 @@ function arreterMiseAJourDirect(){
 function planifierMiseAJourDirect(changement){
   // Retour de sa propre réponse, déjà à l'écran : inutile de tout recharger.
   if (changement && changement.table === 'disponibilites' && state.tab === 'dispos' && state.agent
-    && changement.new && changement.new.agent_id === state.agent.id && (actionsEnCours > 0 || Date.now() - dernierEnregistrementDispo < 5000)) return;
+    && ((changement.new && changement.new.agent_id === state.agent.id) || changement.eventType === 'DELETE') && (actionsEnCours > 0 || Date.now() - dernierEnregistrementDispo < 5000)) return;
   majEnAttente = true;
   clearTimeout(minuteurDirect);
   minuteurDirect = setTimeout(appliquerMiseAJourDirect, 1500);
@@ -3057,7 +3059,7 @@ async function renderDispos(view){
 
     dispoHTML = (!semaines || semaines.length === 0)
       ? '<div class="card"><div class="empty">Aucune semaine ouverte à la déclaration pour le moment.</div></div>'
-      : `<div class="card"><h3>Vos disponibilités</h3><div class="week-sub">Touchez votre réponse : elle est enregistrée aussitôt.</div>` + semaines.map(s => {
+      : `<div class="card"><h3>Vos disponibilités</h3><div class="week-sub">Touchez votre réponse : elle est enregistrée aussitôt. Vous pouvez la changer ou l'effacer tant que la semaine n'est pas publiée.</div>` + semaines.map(s => {
           const d = mesDispos ? dispoMap[s.id] : null;
           const niveau = d ? d.niveau : '';
           const joursCoches = d && d.niveau === 'partiel' ? d.jours || [] : [];
@@ -3083,6 +3085,7 @@ async function renderDispos(view){
                 <option value="2" ${priorite==2?'selected':''}>Priorité normale</option>
                 <option value="3" ${priorite==3?'selected':''}>Priorité basse (en dernier recours)</option>
               </select>
+              <button type="button" class="effacer-reponse ${niveau ? '' : 'hidden'}" data-role="effacer">Effacer ma réponse</button>
             </div>
           </div>`;
         }).join('') + `</div>`;
@@ -3111,17 +3114,19 @@ async function renderDispos(view){
     const zoneJours = row.querySelector('[data-role=jours]');
     const selPriorite = row.querySelector('[data-role=priorite]');
     const boutons = [...row.querySelectorAll('[data-niveau]')];
+    const btnEffacer = row.querySelector('[data-role=effacer]');
     const depart = dispoMap[semaineId];
     let enregistre = depart ? { niveau: depart.niveau, jours: depart.jours || [], priorite: depart.priorite } : null;   // dernière réponse en base
     const afficher = (niveau) => {
       boutons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.niveau === niveau)));
       if (zoneJours) zoneJours.classList.toggle('hidden', niveau !== 'partiel');
       selPriorite.classList.toggle('hidden', !enregistre || enregistre.niveau === 'non' || niveau !== enregistre.niveau);
+      btnEffacer.classList.toggle('hidden', !enregistre);
     };
     // Enregistre aussitôt ; en cas d'échec, l'écran revient à la réponse en base.
     const enregistrer = async (niveau, jours) => {
       const priorite = parseInt(selPriorite.value, 10);
-      const champs = [...boutons, selPriorite, ...row.querySelectorAll('[data-role=jours] input, [data-role=jours] button')];
+      const champs = [...boutons, selPriorite, btnEffacer, ...row.querySelectorAll('[data-role=jours] input, [data-role=jours] button')];
       actionsEnCours++;
       champs.forEach(b => b.disabled = true);
       let erreur = null;
@@ -3155,6 +3160,25 @@ async function renderDispos(view){
       enregistrer('partiel', jours);
     });
     selPriorite.addEventListener('change', () => { if (enregistre) enregistrer(enregistre.niveau, enregistre.jours); });
+    // Retour à « pas de réponse » : la personne redevient à relancer.
+    btnEffacer.addEventListener('click', async () => {
+      const champs = [...boutons, selPriorite, btnEffacer];
+      actionsEnCours++;
+      champs.forEach(b => b.disabled = true);
+      let erreur = null;
+      try { ({ error: erreur } = await sb.from('disponibilites').delete().eq('semaine_id', semaineId).eq('agent_id', state.agent.id)); }
+      catch (e) { erreur = e; }
+      champs.forEach(b => b.disabled = false);
+      actionsEnCours--;
+      dernierEnregistrementDispo = Date.now();
+      if (erreur) { showToast('Réponse non effacée : ' + (erreur.message || 'erreur réseau'), 'error'); return; }
+      enregistre = null;
+      saisieEnCours = false;
+      selPriorite.value = '2';
+      if (zoneJours) zoneJours.querySelectorAll('input').forEach(c => { c.checked = false; });
+      afficher('');
+      showToast('Réponse effacée. Vous pourrez répondre plus tard.', 'success');
+    });
   });
 
   const btnPeriode = document.getElementById('btn-periode-agent');
