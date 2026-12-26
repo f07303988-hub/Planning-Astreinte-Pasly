@@ -833,7 +833,7 @@ const SUPABASE_ANON_KEY = "sb_publishable_ohyUYzHMz4ARxvVhpFwdsQ_pT9XzfeX";
 // Numéro de version affiché sur l'écran de connexion — format AAAA.MM.JJ
 // (date de la dernière modification du fichier), à mettre à jour à
 // chaque modification, aussi mineure soit-elle.
-const APP_VERSION = "2026.12.24h";
+const APP_VERSION = "2026.12.26a";
 
 // Question « Oui / Non » dans une fenêtre de l'application (au lieu de la boîte du navigateur).
 // Renvoie une promesse : true pour Oui ; false pour Non, la touche Échap ou un appui à côté.
@@ -3761,7 +3761,7 @@ async function renderPlanningAdmin(view){
     return `
       <div class="week-row" data-semaine-row="${escapeHTML(s.id)}">
         <div>
-          <div class="week-label">${escapeHTML(weekLabel(s))} <span class="pill partiel">${escapeHTML(statutSemaineLabel(s.statut))}</span></div>
+          <div class="week-label">${escapeHTML(weekLabel(s))} <span class="pill partiel">${agentAssigne ? (s.statut === 'figee' ? 'figée, ' : '') + 'brouillon, non publié' : escapeHTML(statutSemaineLabel(s.statut))}</span></div>
           ${alerte || `<div class="week-sub">${candidats.length} ${accord(candidats.length, 'agent(s) disponible(s)')}</div>`}
           ${enPartieHTML}
           ${s.partage_possible ? '<div class="week-sub">✓ Partage possible</div>' : ''}
@@ -3778,7 +3778,7 @@ async function renderPlanningAdmin(view){
           <button class="ghost" data-role="partager" data-semaine="${escapeHTML(s.id)}" title="Répartir les jours entre plusieurs élus">Partager</button>
           <button class="ghost" data-role="partage-possible" data-semaine="${escapeHTML(s.id)}" aria-pressed="${s.partage_possible === true}" title="Permettre aux élus de répondre pour certains jours seulement">${s.partage_possible ? '✓ Partage possible' : 'Partage possible ?'}</button>
           </span>
-          <button class="ghost" data-role="publier" data-semaine="${escapeHTML(s.id)}">Publier</button>
+          <button class="${agentAssigne ? 'primary' : 'ghost'}" data-role="publier" data-semaine="${escapeHTML(s.id)}">Publier</button>
           <button class="ghost btn-actions" data-role="actions" aria-label="Autres actions pour la ${escapeHTML(weekLabel(s).toLowerCase())}">⋯</button>
         </div>
       </div>`;
@@ -3797,7 +3797,7 @@ async function renderPlanningAdmin(view){
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
         <h3 style="margin:0;">Semaines à venir</h3>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          ${aPublierEnLot.length ? `<button class="primary no-print" id="btn-publier-tout">Publier les ${aPublierEnLot.length} propositions</button>` : ''}
+          ${aPublierEnLot.length ? `<button class="primary no-print" id="btn-publier-tout">${aPublierEnLot.length > 1 ? 'Publier les ' + aPublierEnLot.length + ' propositions' : 'Publier la proposition'}</button>` : ''}
           <button class="ghost" id="btn-toggle-vue">Vue calendrier</button>
           <button class="ghost" id="btn-imprimer">Imprimer / PDF</button>
           <button class="ghost" id="btn-mairie">Envoyer à la mairie</button>
@@ -3840,12 +3840,26 @@ async function renderPlanningAdmin(view){
 
   view.querySelectorAll('[data-role=assign]').forEach(sel => {
     sel.addEventListener('change', async () => {
-      if (!sel.value) return;
+      const semaineId = sel.dataset.semaine;
+      sel.disabled = true;
+      // Écran resté ouvert : ne jamais modifier par ce menu une semaine publiée entre-temps.
+      const { data: actuelle, error: errS } = await sb.from('semaines').select('statut').eq('id', semaineId).maybeSingle();
+      if (errS || !actuelle || actuelle.statut === 'publiee') {
+        showToast(errS ? 'Erreur : ' + errS.message : 'Cette semaine a été publiée ou supprimée entre-temps : rien n\'a été modifié.', 'error');
+        renderView(); return;
+      }
+      if (!sel.value) {
+        // Retour sur « — choisir — » : le brouillon est annulé.
+        const { error } = await sb.from('planning').delete().eq('semaine_id', semaineId);
+        if (error) showToast('Erreur : ' + error.message, 'error');
+        else { delete planByWeek[semaineId]; showToast('Choix annulé.', 'success'); }
+        renderView(); return;
+      }
       // Un choix fait à la main est verrouillé : la génération ne le remplacera pas.
       const { error } = await sb.from('planning').upsert({ semaine_id: sel.dataset.semaine, agent_id: sel.value, verrouille: true }, { onConflict:'semaine_id' });
-      if (error) { showToast('Erreur : ' + error.message, 'error'); return; }
+      if (error) { showToast('Erreur : ' + error.message, 'error'); renderView(); return; }
       planByWeek[sel.dataset.semaine] = { ...(planByWeek[sel.dataset.semaine] || {}), semaine_id: sel.dataset.semaine, agent_id: sel.value, verrouille: true };
-      showToast('Affectation mise à jour — choix gardé lors des prochaines générations.', 'success');
+      showToast('Enregistré en brouillon. Les élus ne le voient pas tant que vous n\'avez pas touché « Publier ».', 'success');
       renderView();
     });
   });
