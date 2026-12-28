@@ -833,7 +833,7 @@ const SUPABASE_ANON_KEY = "sb_publishable_ohyUYzHMz4ARxvVhpFwdsQ_pT9XzfeX";
 // Numéro de version affiché sur l'écran de connexion — format AAAA.MM.JJ
 // (date de la dernière modification du fichier), à mettre à jour à
 // chaque modification, aussi mineure soit-elle.
-const APP_VERSION = "2026.12.28a";
+const APP_VERSION = "2026.12.28d";
 
 // Question « Oui / Non » dans une fenêtre de l'application (au lieu de la boîte du navigateur).
 // Renvoie une promesse : true pour Oui ; false pour Non, la touche Échap ou un appui à côté.
@@ -5358,6 +5358,7 @@ async function renderAgentsAdmin(view){
         <button class="primary" id="btn-sauvegarde-xlsx">Télécharger (Excel)</button>
         <button class="ghost" id="btn-sauvegarde-json">Copie exacte (JSON)</button>
       </div>
+      <p style="margin:10px 0 0;"><a href="ouvrir-sauvegarde.html" style="color:var(--navy);">Ouvrir une sauvegarde chiffrée reçue par email</a></p>
       <div class="msg" id="sauvegarde-msg"></div>
     </div>`;
 

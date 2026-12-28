@@ -12,9 +12,10 @@
 //     pas servir à écrire à une autre adresse ni à envoyer un message libre ;
 //   - au plus 5 envois par jour, pièce jointe limitée à 15 Mo.
 //
-// Secrets : BREVO_API_KEY, BREVO_SENDER_EMAIL.
+// Secrets : BREVO_API_KEY, BREVO_SENDER_EMAIL, SAUVEGARDE_MOT_DE_PASSE.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { depuisBase64, preparerChiffrement } from './chiffrement.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -23,6 +24,8 @@ const SENDER_EMAIL = Deno.env.get('BREVO_SENDER_EMAIL') ?? '';
 // Destinataire : l'adresse de l'expéditeur vérifié, sauf si le secret
 // SAUVEGARDE_DESTINATAIRE en indique une autre (aucune adresse dans le code, qui est public).
 const DESTINATAIRE = Deno.env.get('SAUVEGARDE_DESTINATAIRE') || SENDER_EMAIL;
+// Mot de passe des sauvegardes. Absent : l'envoi part quand même, en clair, et l'email le signale.
+const MOT_DE_PASSE = (Deno.env.get('SAUVEGARDE_MOT_DE_PASSE') ?? '').trim();
 const NOM_ACCES = 'relais_sauvegarde_batiments';
 const MAX_PAR_JOUR = 5;
 const MAX_BASE64 = 20_000_000;   // environ 15 Mo de fichier
@@ -52,13 +55,22 @@ Deno.serve(async (req) => {
 
   let corps: { test?: boolean; jour?: string; resume?: string; contenu_base64?: string };
   try { corps = await req.json(); } catch { return json({ erreur: 'Requête invalide.' }, 400); }
-  if (corps.test === true) return json({ test: true, pret: !!(BREVO_API_KEY && SENDER_EMAIL), destinataire: DESTINATAIRE });
+  if (corps.test === true) return json({ test: true, chiffre: !!MOT_DE_PASSE, pret: !!(BREVO_API_KEY && SENDER_EMAIL), destinataire: DESTINATAIRE });
   if (!BREVO_API_KEY || !SENDER_EMAIL) return json({ erreur: 'Envoi d\'emails non configuré.' }, 500);
 
   const jour = /^\d{4}-\d{2}-\d{2}$/.test(corps.jour ?? '') ? corps.jour! : new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' });
   const contenu = corps.contenu_base64 ?? '';
   if (!contenu || contenu.length > MAX_BASE64 || !/^[A-Za-z0-9+/]+=*$/.test(contenu)) return json({ erreur: 'Pièce jointe absente, invalide ou trop volumineuse.' }, 400);
   const resume = texteCourt(corps.resume, 1500) || 'Résumé non fourni.';
+
+  // ---- Chiffrement ---- (un échec arrête tout : jamais d'envoi en clair par accident)
+  // Brevo refuse l'extension .json : même contenu, en .txt.
+  const nom = `sauvegarde-batiments-pasly-${jour}.json`;
+  let piece = { name: nom.replace(/\.json$/, '-json.txt'), content: contenu };
+  if (MOT_DE_PASSE) {
+    try { piece = { name: `${nom}-chiffre.txt`, content: await (await preparerChiffrement(MOT_DE_PASSE))(nom, depuisBase64(contenu)) }; }
+    catch (e) { return json({ erreur: 'Chiffrement impossible : ' + String(e) }, 500); }
+  }
 
   // ---- Limite d'envois par jour ----
   const aujourdhui = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' });
@@ -76,11 +88,13 @@ Deno.serve(async (req) => {
       to: [{ email: DESTINATAIRE }],
       subject: `Sauvegarde — Bâtiments communaux (${jour})`,
       textContent: `Sauvegarde automatique des données de l'application « Bâtiments communaux », reçue le ${horodatage}.\n\n${resume}\n\n` +
+        (MOT_DE_PASSE
+          ? `Le fichier joint est protégé par le mot de passe des sauvegardes. Pour l'ouvrir : https://f07303988-hub.github.io/Planning-Astreinte-Pasly/ouvrir-sauvegarde.html\n`
+          : `ATTENTION : ce fichier n'est PAS chiffré (secret SAUVEGARDE_MOT_DE_PASSE absent).\n`) +
         `Le fichier joint (format JSON) permet de restaurer les données. Il ne contient pas les fichiers (PDF, photos), ` +
         `dont il donne seulement la liste, ni les comptes.\n` +
         `Il contient des données personnelles : conservez-le en lieu sûr et supprimez les copies de plus d'un an.`,
-      // Brevo refuse l'extension .json : même contenu, en .txt.
-      attachment: [{ name: `sauvegarde-batiments-pasly-${jour}-json.txt`, content: contenu }]
+      attachment: [piece]
     })
   });
   if (!res.ok) return json({ erreur: `Brevo ${res.status} : ${(await res.text()).slice(0, 300)}` }, 502);

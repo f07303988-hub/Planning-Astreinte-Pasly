@@ -19,6 +19,7 @@
 // mémoire des rappels). Le code est déjà sur GitHub.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { preparerChiffrement } from './chiffrement.ts';
 import * as XLSX from 'https://esm.sh/xlsx@0.18.5';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
@@ -28,6 +29,8 @@ const SENDER_EMAIL = Deno.env.get('BREVO_SENDER_EMAIL') ?? '';
 // Destinataire : l'adresse de l'expéditeur vérifié, sauf si le secret
 // SAUVEGARDE_DESTINATAIRE en indique une autre (aucune adresse dans le code, qui est public).
 const DESTINATAIRE = Deno.env.get('SAUVEGARDE_DESTINATAIRE') || SENDER_EMAIL;
+// Mot de passe des sauvegardes. Absent : l'envoi part quand même, en clair, et l'email le signale.
+const MOT_DE_PASSE = (Deno.env.get('SAUVEGARDE_MOT_DE_PASSE') ?? '').trim();
 
 // Ordre = ordre de restauration (les tables référencées d'abord).
 const TABLES = [
@@ -160,7 +163,23 @@ Deno.serve(async (req) => {
 
   // Tâche programmée : envoi par email.
   if (!BREVO_API_KEY || !SENDER_EMAIL) return json({ erreur: 'Envoi d\'emails non configuré.' }, 500);
-  if (corps.test) return json({ test: true, destinataire: DESTINATAIRE, resume, taille_xlsx: xlsx.length, taille_json: brut.length, taille_structure: structure.length });
+  if (corps.test) return json({ test: true, chiffre: !!MOT_DE_PASSE, destinataire: DESTINATAIRE, resume, taille_xlsx: xlsx.length, taille_json: brut.length, taille_structure: structure.length });
+  // Données personnelles : chiffrées avant l'envoi. Un échec du chiffrement arrête
+  // tout (la surveillance alerte) : jamais d'envoi en clair par accident.
+  // Brevo refuse l'extension .json : même contenu, en .txt.
+  let pieces = [
+    { name: nomXlsx, content: enBase64(xlsx) },
+    { name: nomJson.replace(/\.json$/, '-json.txt'), content: enBase64(brut) }
+  ];
+  if (MOT_DE_PASSE) {
+    try {
+      const chiffrer = await preparerChiffrement(MOT_DE_PASSE);
+      pieces = [
+        { name: `${nomXlsx}-chiffre.txt`, content: await chiffrer(nomXlsx, xlsx) },
+        { name: `${nomJson}-chiffre.txt`, content: await chiffrer(nomJson, brut) }
+      ];
+    } catch (e) { return json({ erreur: 'Chiffrement impossible : ' + String(e) }, 500); }
+  }
   const res = await fetch('https://api.brevo.com/v3/smtp/email', {
     method: 'POST',
     headers: { 'api-key': BREVO_API_KEY, 'Content-Type': 'application/json', 'Accept': 'application/json' },
@@ -169,15 +188,17 @@ Deno.serve(async (req) => {
       to: [{ email: DESTINATAIRE }],
       subject: `Sauvegarde hebdomadaire — Planning Astreinte (${jour})`,
       textContent: `Sauvegarde automatique du ${horodatage}.\n\n${resume}\n\n` +
-        `Le fichier Excel est lisible directement ; le fichier « -json.txt » (format JSON) sert à une restauration exacte.\n` +
+        (MOT_DE_PASSE
+          ? `Les deux fichiers « -chiffre.txt » sont protégés par le mot de passe des sauvegardes. Pour les ouvrir : https://f07303988-hub.github.io/Planning-Astreinte-Pasly/ouvrir-sauvegarde.html\n` +
+            `Le premier redonne le fichier Excel, le second (JSON) sert à une restauration exacte.\n`
+          : `ATTENTION : ces fichiers ne sont PAS chiffrés (secret SAUVEGARDE_MOT_DE_PASSE absent).\n` +
+            `Le fichier Excel est lisible directement ; le fichier « -json.txt » (format JSON) sert à une restauration exacte.\n`) +
         (structure
           ? `Le fichier « structure-base » (script SQL) permet de recréer la base vide sur un nouveau projet avant d'y recharger les données.\n`
           : `ATTENTION : la structure de la base n'a pas pu être jointe cette fois-ci.\n`) +
         `Ces fichiers contiennent des données personnelles : conservez-les en lieu sûr et supprimez les plus anciens.`,
       attachment: [
-        { name: nomXlsx, content: enBase64(xlsx) },
-        // Brevo refuse l'extension .json : même contenu, en .txt.
-        { name: nomJson.replace(/\.json$/, '-json.txt'), content: enBase64(brut) },
+        ...pieces,
         ...(structure ? [{ name: `structure-base-planning-pasly-${jour}-sql.txt`, content: enBase64(new TextEncoder().encode(structure)) }] : [])
       ]
     })
