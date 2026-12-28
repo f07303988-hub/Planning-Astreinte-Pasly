@@ -175,8 +175,9 @@ Deno.serve(async (req) => {
     try {
       const chiffrer = await preparerChiffrement(MOT_DE_PASSE);
       pieces = [
-        { name: `${nomXlsx}-chiffre.txt`, content: await chiffrer(nomXlsx, xlsx) },
-        { name: `${nomJson}-chiffre.txt`, content: await chiffrer(nomJson, brut) }
+        // La différence est au DÉBUT du nom : l'iPhone coupe la fin.
+        { name: `EXCEL-sauvegarde-planning-pasly-${jour}-chiffre.txt`, content: await chiffrer(nomXlsx, xlsx) },
+        { name: `RESTAURATION-sauvegarde-planning-pasly-${jour}-chiffre.txt`, content: await chiffrer(nomJson, brut) }
       ];
     } catch (e) { return json({ erreur: 'Chiffrement impossible : ' + String(e) }, 500); }
   }
@@ -189,8 +190,8 @@ Deno.serve(async (req) => {
       subject: `Sauvegarde hebdomadaire — Planning Astreinte (${jour})`,
       textContent: `Sauvegarde automatique du ${horodatage}.\n\n${resume}\n\n` +
         (MOT_DE_PASSE
-          ? `Les deux fichiers « -chiffre.txt » sont protégés par le mot de passe des sauvegardes. Pour les ouvrir : https://f07303988-hub.github.io/Planning-Astreinte-Pasly/ouvrir-sauvegarde.html\n` +
-            `Le premier redonne le fichier Excel, le second (JSON) sert à une restauration exacte.\n`
+          ? `Les fichiers « EXCEL » et « RESTAURATION » sont protégés par le mot de passe des sauvegardes. Pour les ouvrir : https://f07303988-hub.github.io/Planning-Astreinte-Pasly/ouvrir-sauvegarde.html\n` +
+            `« EXCEL » est la version à lire ; « RESTAURATION » (JSON) sert à remettre l'application en état.\n`
           : `ATTENTION : ces fichiers ne sont PAS chiffrés (secret SAUVEGARDE_MOT_DE_PASSE absent).\n` +
             `Le fichier Excel est lisible directement ; le fichier « -json.txt » (format JSON) sert à une restauration exacte.\n`) +
         (structure
