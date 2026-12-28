@@ -665,6 +665,7 @@
     margin-top:18px;
     padding-top:0;
   }
+  .app-credit a{color:inherit;font-size:.88rem;display:inline-block;padding:10px;}
   #app-version{font-size:.75rem;opacity:.75;}
   @media print { .app-credit{display:none;} }
 
@@ -779,7 +780,7 @@
       Rester connecté sur cet appareil
     </label>
     <p class="login-aide" style="margin-top:0;">Décochez sur un ordinateur partagé (mairie…) : vous serez alors déconnecté après 15 minutes d'inactivité.</p>
-    <div class="app-credit">Développé par François Liéveaux<br><span id="app-version"></span></div>
+    <div class="app-credit"><a href="confidentialite.html">Vos données personnelles</a><br>Développé par François Liéveaux<br><span id="app-version"></span></div>
   </div>
 </div>
 
@@ -804,7 +805,7 @@
     <nav class="tabs" id="tabs"></nav>
     <nav class="subtabs hidden" id="subtabs" aria-label="Gestion"></nav>
     <div id="view"></div>
-    <footer class="app-credit">Développé par François Liéveaux</footer>
+    <footer class="app-credit"><a href="confidentialite.html">Vos données personnelles</a><br>Développé par François Liéveaux</footer>
   </main>
 </div>
 
@@ -833,7 +834,7 @@ const SUPABASE_ANON_KEY = "sb_publishable_ohyUYzHMz4ARxvVhpFwdsQ_pT9XzfeX";
 // Numéro de version affiché sur l'écran de connexion — format AAAA.MM.JJ
 // (date de la dernière modification du fichier), à mettre à jour à
 // chaque modification, aussi mineure soit-elle.
-const APP_VERSION = "2026.12.28a";
+const APP_VERSION = "2026.12.28b";
 
 // Question « Oui / Non » dans une fenêtre de l'application (au lieu de la boîte du navigateur).
 // Renvoie une promesse : true pour Oui ; false pour Non, la touche Échap ou un appui à côté.

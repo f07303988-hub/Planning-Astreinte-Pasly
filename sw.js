@@ -11,7 +11,7 @@
 //     interceptée, elle exige le réseau.
 // Les données gardées sont effacées à la déconnexion (message « vider-donnees »).
 
-const VERSION = '2026-12-28a';
+const VERSION = '2026-12-28b';
 const CACHE_APPLI = 'appli-' + VERSION;
 const CACHE_DONNEES = 'donnees';
 // Même adresse que dans index.html (à changer aux deux endroits).
@@ -133,7 +133,8 @@ self.addEventListener('fetch', (e) => {
   if (url.origin === self.location.origin) {
     // Page de réponse depuis un email : toujours en direct. La garder en copie
     // la ferait passer pour l'accueil de l'appli en mode hors ligne.
-    if (url.pathname.endsWith('/reponse.html')) return;
+    // Même règle pour la notice sur les données personnelles.
+    if (/\/(reponse|confidentialite)\.html$/.test(url.pathname)) return;
     // Toute ouverture de page (y compris avec le lien de connexion dans l'adresse)
     // retombe sur index.html si le réseau manque.
     const cle = req.mode === 'navigate' ? new Request(new URL('index.html', self.registration.scope)) : req;
