@@ -833,7 +833,7 @@ const SUPABASE_ANON_KEY = "sb_publishable_ohyUYzHMz4ARxvVhpFwdsQ_pT9XzfeX";
 // Numéro de version affiché sur l'écran de connexion — format AAAA.MM.JJ
 // (date de la dernière modification du fichier), à mettre à jour à
 // chaque modification, aussi mineure soit-elle.
-const APP_VERSION = "2026.12.26a";
+const APP_VERSION = "2026.12.28a";
 
 // Question « Oui / Non » dans une fenêtre de l'application (au lieu de la boîte du navigateur).
 // Renvoie une promesse : true pour Oui ; false pour Non, la touche Échap ou un appui à côté.
@@ -2981,7 +2981,6 @@ async function renderDispos(view){
           <div>
             <div class="week-label">${escapeHTML(formatDateFR(p.date_debut))} au ${escapeHTML(formatDateFR(p.date_fin))}</div>
             <div class="week-sub">${p.disponible_astreinte ? 'Disponible pour l\'astreinte pendant cette période' : 'Indisponible pour l\'astreinte pendant cette période'}</div>
-            ${p.motif ? `<div class="week-sub">${escapeHTML(p.motif)}</div>` : ''}
           </div>
           <button class="ghost" data-role="suppr-periode" data-id="${escapeHTML(p.id)}">Supprimer</button>
         </div>`).join('')}
@@ -2995,7 +2994,6 @@ async function renderDispos(view){
             <option value="oui">Disponible pour l'astreinte</option>
           </select>
         </div>
-        <div><div class="week-sub">Motif (facultatif)</div><input type="text" id="periode-agent-motif" placeholder="Vacances…"></div>
         <button class="primary" id="btn-periode-agent">Ajouter</button>
       </div>
       <div class="msg" id="periode-agent-msg"></div>
@@ -3164,7 +3162,6 @@ async function renderDispos(view){
   if (btnPeriode) btnPeriode.addEventListener('click', async (e) => {
     const debut = document.getElementById('periode-agent-debut').value;
     const fin = document.getElementById('periode-agent-fin').value;
-    const motif = document.getElementById('periode-agent-motif').value.trim();
     const disponible = document.getElementById('periode-agent-dispo').value === 'oui';
     const pmsg = document.getElementById('periode-agent-msg');
     pmsg.textContent = ''; pmsg.className = 'msg';
@@ -3172,7 +3169,7 @@ async function renderDispos(view){
     if (fin < debut) { pmsg.textContent = 'La date de fin doit être après le début.'; pmsg.className = 'msg err'; return; }
 
     await withLoading(e.currentTarget, 'Ajout…', async () => {
-      const { error } = await sb.from('indisponibilites_periodes').insert({ agent_id: state.agent.id, date_debut: debut, date_fin: fin, motif: motif || null, disponible_astreinte: disponible });
+      const { error } = await sb.from('indisponibilites_periodes').insert({ agent_id: state.agent.id, date_debut: debut, date_fin: fin, disponible_astreinte: disponible });
       if (error) { pmsg.textContent = 'Erreur : ' + error.message; pmsg.className = 'msg err'; return; }
 
       // Marque automatiquement les semaines déjà ouvertes qui recoupent la

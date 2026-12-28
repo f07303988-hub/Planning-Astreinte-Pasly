@@ -2743,3 +2743,17 @@ select cron.schedule('planning-mensuel', '10 6 25-28 * *', $tache$
     headers := jsonb_build_object('Content-Type','application/json','Authorization','Bearer '||(select decrypted_secret from vault.decrypted_secrets where name='cle_service_fonctions')),
     body := '{}'::jsonb, timeout_milliseconds := 60000);
 $tache$);
+
+-- [28/12/2026] motif des périodes d'absence jamais conservé
+create or replace function public.effacer_motif_periode()
+ returns trigger language plpgsql set search_path to 'public'
+as $function$
+begin
+  new.motif := null;
+  return new;
+end $function$;
+revoke execute on function public.effacer_motif_periode() from public, anon, authenticated;
+
+drop trigger if exists trg_effacer_motif_periode on public.indisponibilites_periodes;
+create trigger trg_effacer_motif_periode before insert or update on public.indisponibilites_periodes
+  for each row execute function public.effacer_motif_periode();
