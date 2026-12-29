@@ -833,7 +833,7 @@ const SUPABASE_ANON_KEY = "sb_publishable_ohyUYzHMz4ARxvVhpFwdsQ_pT9XzfeX";
 // Numéro de version affiché sur l'écran de connexion — format AAAA.MM.JJ
 // (date de la dernière modification du fichier), à mettre à jour à
 // chaque modification, aussi mineure soit-elle.
-const APP_VERSION = "2026.12.28d";
+const APP_VERSION = "2026.12.29a";
 
 // Question « Oui / Non » dans une fenêtre de l'application (au lieu de la boîte du navigateur).
 // Renvoie une promesse : true pour Oui ; false pour Non, la touche Échap ou un appui à côté.
@@ -1601,6 +1601,13 @@ function repartitionSemaine(s, titulaireId, remplacements){
   }
   return suites;
 }
+// Liste plutôt qu'un champ date : sur iPhone, un champ date vide s'affiche
+// blanc, et le calendrier proposait aussi des jours hors de la semaine.
+const joursDeLaSemaine = s => {
+  const jours = [];
+  for (let j = s.date_debut; j <= s.date_fin; j = decalerJours(j, 1)) jours.push(j);
+  return jours;
+};
 const jourCourtFR = iso => new Date(iso + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
 function joursSemaine(s){
   const l = [];
@@ -3329,7 +3336,10 @@ async function renderPlanningAgent(view){
         <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end;" data-semaine="${escapeHTML(s.id)}">
           ${partagee ? '' : `<button class="ghost" data-role="ceder" style="width:100%;">Céder ou échanger ma semaine</button>`}
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-            <input type="date" data-role="remplacement-date" min="${escapeHTML(s.date_debut)}" max="${escapeHTML(s.date_fin)}" title="Jour à remplacer">
+            <select data-role="remplacement-date" aria-label="Jour à remplacer">
+              <option value="">Jour à remplacer…</option>
+              ${joursDeLaSemaine(s).map(j => `<option value="${escapeHTML(j)}">${escapeHTML(jourCourtFR(j))}</option>`).join('')}
+            </select>
             <select data-role="remplacement-cible">
               <option value="">Remplacement d'un jour avec…</option>
               <option value="__ouvert__">Ouvert à tous (pas de préférence)</option>
