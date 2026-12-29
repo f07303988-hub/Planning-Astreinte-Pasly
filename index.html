@@ -604,7 +604,16 @@
      l'iPhone agrandit la page à chaque saisie. */
   button.primary, button.ghost, header.top button, nav.subtabs button, .cal-nav{min-height:44px;}
   /* iPhone : les champs de date ont une largeur propre et dépassaient du cadre. */
-  input[type=date], input[type=time]{-webkit-appearance:none;appearance:none;min-width:0;}
+  input[type=date], input[type=time]{-webkit-appearance:none;appearance:none;}
+  /* Vides, ils se réduisaient à une petite case blanche : largeur minimale,
+     et « jj/mm/aaaa » tant qu'aucune date n'est choisie. L'attribut required
+     sert seulement à repérer un champ vide (aucun formulaire n'est bloqué). */
+  input[type=date]{min-width:150px;}
+  input[type=time]{min-width:84px;}
+  input[type=date]:invalid{box-shadow:none;}
+  @supports (-webkit-touch-callout:none){
+    input[type=date]:invalid:not(:out-of-range):not(:focus)::before{content:'jj/mm/aaaa';color:var(--gris);}
+  }
   .cal-nav, .notif-btn{width:44px;}
   .notif-btn{height:44px;}
   select, input[type=date], input[type=time], input[type=email], input[type=text], input[type=password], textarea{font-size:16px;min-height:44px;}
@@ -833,7 +842,7 @@ const SUPABASE_ANON_KEY = "sb_publishable_ohyUYzHMz4ARxvVhpFwdsQ_pT9XzfeX";
 // Numéro de version affiché sur l'écran de connexion — format AAAA.MM.JJ
 // (date de la dernière modification du fichier), à mettre à jour à
 // chaque modification, aussi mineure soit-elle.
-const APP_VERSION = "2026.12.29a";
+const APP_VERSION = "2026.12.29b";
 
 // Question « Oui / Non » dans une fenêtre de l'application (au lieu de la boîte du navigateur).
 // Renvoie une promesse : true pour Oui ; false pour Non, la touche Échap ou un appui à côté.
@@ -2752,7 +2761,7 @@ async function renderAnnoncesAdmin(view){
         <div style="flex:1 1 220px;min-width:0;"><label for="annonce-style">Présentation</label>
           <select id="annonce-style" style="width:100%;">${Object.entries(STYLES_ANNONCE).map(([v, l]) => `<option value="${v}">${escapeHTML(l)}</option>`).join('')}</select></div>
         <div style="flex:1 1 220px;min-width:0;"><label for="annonce-fin">Affiché jusqu'au</label>
-          <input type="date" id="annonce-fin" min="${today}" value="${decalerJours(today, 7)}" style="width:100%;"></div>
+          <input type="date" required id="annonce-fin" min="${today}" value="${decalerJours(today, 7)}" style="width:100%;"></div>
       </div>
       <label style="display:flex;align-items:center;gap:10px;min-height:44px;margin-top:8px;cursor:pointer;"><input type="checkbox" id="annonce-alerter" style="width:20px;height:20px;margin:0;flex-shrink:0;"> Envoyer aussi une alerte (cloche et téléphone, sans email)</label>
       <div class="week-sub" style="margin:8px 0 6px;">Aperçu</div>
@@ -3028,8 +3037,8 @@ async function renderDispos(view){
           <button class="ghost" data-role="suppr-periode" data-id="${escapeHTML(p.id)}">Supprimer</button>
         </div>`).join('')}
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-top:10px;">
-        <div><div class="week-sub">Du</div><input type="date" id="periode-agent-debut"></div>
-        <div><div class="week-sub">Au</div><input type="date" id="periode-agent-fin"></div>
+        <div><div class="week-sub">Du</div><input type="date" required id="periode-agent-debut"></div>
+        <div><div class="week-sub">Au</div><input type="date" required id="periode-agent-fin"></div>
         <div>
           <div class="week-sub">Pendant ces vacances</div>
           <select id="periode-agent-dispo">
@@ -4241,11 +4250,11 @@ async function renderSemainesAdmin(view){
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
         <div>
           <div class="week-sub">Lundi de la semaine</div>
-          <input type="date" id="new-debut">
+          <input type="date" required id="new-debut">
         </div>
         <div>
           <div class="week-sub">Date limite de réponse</div>
-          <input type="date" id="new-limite">
+          <input type="date" required id="new-limite">
         </div>
         <button class="primary" id="btn-creer">Créer</button>
       </div>
@@ -4256,11 +4265,11 @@ async function renderSemainesAdmin(view){
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
         <div>
           <div class="week-sub">Du (n'importe quelle date)</div>
-          <input type="date" id="periode-debut">
+          <input type="date" required id="periode-debut">
         </div>
         <div>
           <div class="week-sub">Au</div>
-          <input type="date" id="periode-fin">
+          <input type="date" required id="periode-fin">
         </div>
         <button class="primary" id="btn-periode">Générer les semaines</button>
       </div>
@@ -4699,7 +4708,7 @@ async function renderEvenementsGestion(view){
       <div class="week-sub" style="margin-bottom:10px;">Pour un baptême/mariage, n'enregistrez que l'intitulé et les élus qui officient — aucun nom de particulier ici : l'identité des personnes reste dans le registre d'état civil de la mairie.</div>
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
         <div><div class="week-sub">Type</div><select id="ev-type">${optionsTypesEvenementHTML('autre')}</select></div>
-        <div><div class="week-sub">Date</div><input type="date" id="ev-date"></div>
+        <div><div class="week-sub">Date</div><input type="date" required id="ev-date"></div>
         <div><div class="week-sub">Heure début (facultatif)</div><input type="text" id="ev-heure" placeholder="14h30" style="width:90px;"></div>
         <div><div class="week-sub">Heure fin (facultatif)</div><input type="text" id="ev-heure-fin" placeholder="16h00" style="width:90px;"></div>
       </div>
@@ -4825,7 +4834,7 @@ function ouvrirModaleEvenement(ev, elus){
     <h3>Modifier l'événement</h3>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
       <div><div class="week-sub">Type</div><select id="modal-ev-type">${optionsTypesEvenementHTML(ev.type)}</select></div>
-      <div><div class="week-sub">Date</div><input type="date" id="modal-ev-date" value="${escapeHTML(ev.date)}"></div>
+      <div><div class="week-sub">Date</div><input type="date" required id="modal-ev-date" value="${escapeHTML(ev.date)}"></div>
     </div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-top:10px;">
       <div><div class="week-sub">Heure début (facultatif)</div><input type="text" id="modal-ev-heure" value="${escapeHTML(ev.heure || '')}" placeholder="14h30" style="width:90px;"></div>
@@ -5770,8 +5779,8 @@ async function renderPlanningAgentsCommunaux(view){
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
         <div><div class="week-sub">Agent</div><select id="pa-gen-agent"><option value="" selected>— Sélectionner —</option>${agentsCommunaux.map(a=>`<option value="${escapeHTML(a.id)}">${escapeHTML(a.nom)}</option>`).join('')}</select></div>
         <div id="pa-gen-suite" style="display:none;gap:10px;flex-wrap:wrap;align-items:flex-end;">
-          <div><div class="week-sub">Du</div><input type="date" id="pa-gen-debut"></div>
-          <div><div class="week-sub">Au</div><input type="date" id="pa-gen-fin"></div>
+          <div><div class="week-sub">Du</div><input type="date" required id="pa-gen-debut"></div>
+          <div><div class="week-sub">Au</div><input type="date" required id="pa-gen-fin"></div>
           <button class="primary" id="pa-gen-btn">Générer</button>
         </div>
       </div>
@@ -5786,8 +5795,8 @@ async function renderPlanningAgentsCommunaux(view){
       <div id="pa-abs-suite" style="display:none;">
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-top:10px;">
           <div><div class="week-sub">Type</div><select id="pa-abs-type"><option value="conge">Congé</option><option value="absence">Absence</option><option value="formation">Formation</option></select></div>
-          <div><div class="week-sub">Du</div><input type="date" id="pa-abs-debut"></div>
-          <div><div class="week-sub">Au</div><input type="date" id="pa-abs-fin"></div>
+          <div><div class="week-sub">Du</div><input type="date" required id="pa-abs-debut"></div>
+          <div><div class="week-sub">Au</div><input type="date" required id="pa-abs-fin"></div>
         </div>
         <div style="margin-top:10px;"><div class="week-sub">Motif (facultatif)</div><input type="text" id="pa-abs-motif" style="width:100%;"></div>
         <div style="margin-top:10px;"><div class="week-sub">Commentaire (facultatif)</div><textarea id="pa-abs-commentaire" style="width:100%;min-height:50px;"></textarea></div>
@@ -6082,7 +6091,7 @@ async function renderQuiEstPresent(view, agentsCommunaux, gestion, toggleHTML){
   view.innerHTML = toggleHTML + `
     <div class="card no-print" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
       <button class="ghost" id="pa-qui-prev">← Jour précédent</button>
-      <input type="date" id="pa-qui-date" value="${dateISO}">
+      <input type="date" required id="pa-qui-date" value="${dateISO}">
       <button class="ghost" id="pa-qui-next">Jour suivant →</button>
     </div>
     <div class="card no-print" style="display:flex;gap:8px;flex-wrap:wrap;">
