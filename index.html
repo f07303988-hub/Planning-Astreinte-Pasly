@@ -2535,7 +2535,7 @@ sb.auth.onAuthStateChange((event, session) => {
     if (memePersonneAffichee(session)) { state.session = session; return; }
     initAuth();
   }
-  if (event === 'SIGNED_OUT') { state.session = null; state.agent = null; state.isAdmin = false; document.getElementById('annonces').innerHTML = ''; showLogin(); }
+  if (event === 'SIGNED_OUT') { state.session = null; state.agent = null; state.isAdmin = false; document.getElementById('annonces').innerHTML = ''; ecranAffiche = null; showLogin(); }
 });
 function memePersonneAffichee(session){
   const email = session && session.user && session.user.email;
@@ -2602,7 +2602,7 @@ function peutRafraichirSeul(){
     && !saisieEnCours
     && !(actif && actif.closest && actif.closest('#view') && /^(INPUT|SELECT|TEXTAREA)$/.test(actif.tagName));
 }
-async function appliquerMiseAJourDirect(){
+function appliquerMiseAJourDirect(){
   if (!majEnAttente || !state.session) return;
   if (document.visibilityState !== 'visible') return;   // fait au retour au premier plan
   if (!peutRafraichirSeul()) {
@@ -2613,10 +2613,7 @@ async function appliquerMiseAJourDirect(){
     return;
   }
   majEnAttente = false;
-  const y = window.scrollY;
-  renderView();
-  await fileAffichage;
-  window.scrollTo(0, y);
+  renderView();   // garde la position dans la page (voir garderPosition)
 }
 function afficherBandeauDirect(){
   let b = document.getElementById('bandeau-direct');
@@ -2876,11 +2873,41 @@ function renderView(){
   rafraichirBadgeNotifications();
 }
 
+// Même écran réaffiché (choix d'un agent, publication, mise à jour en direct…) :
+// l'ancien contenu reste visible, mais inactif, jusqu'à l'arrivée du nouveau, et
+// la première ligne visible est remise au même endroit. Sans cela, le message
+// « Chargement… » raccourcissait la page et la ramenait tout en haut.
+let ecranAffiche = null;
+function garderPosition(view){
+  const lignes = () => [...view.querySelectorAll('[data-semaine-row]')];
+  let y, repere;
+  const noter = () => {
+    y = window.scrollY;
+    const l = lignes().find(x => x.getBoundingClientRect().top >= 0 && x.getBoundingClientRect().top < window.innerHeight);
+    repere = l ? { id: l.dataset.semaineRow, haut: l.getBoundingClientRect().top } : null;
+  };
+  const ancien = view.firstElementChild;
+  // La personne peut continuer à faire défiler pendant le chargement.
+  const suivre = () => { if (ancien && ancien.isConnected) noter(); };
+  noter();
+  view.style.minHeight = view.offsetHeight + 'px';
+  view.inert = true;
+  window.addEventListener('scroll', suivre, { passive: true });
+  return (replacer) => {
+    window.removeEventListener('scroll', suivre);
+    view.inert = false;
+    view.style.minHeight = '';
+    if (!replacer) return;
+    const l = repere && lignes().find(x => x.dataset.semaineRow === repere.id);
+    const cible = l ? window.scrollY + l.getBoundingClientRect().top - repere.haut : y;
+    if (Math.abs(cible - window.scrollY) > 1) window.scrollTo(0, cible);
+  };
+}
+
 function executerAffichage(){
   const view = document.getElementById('view');
   saisieEnCours = false;
   masquerBandeauDirect();
-  view.innerHTML = '<div class="empty">Chargement…</div>';
   // Garde-fou : un compte lecture seule ne doit jamais afficher autre chose que
   // le planning (et, s'il gère les événements ou le planning agents, l'onglet
   // dédié), même si l'état interne se retrouvait ailleurs.
@@ -2904,8 +2931,17 @@ function executerAffichage(){
     'admin-annonces': renderAnnoncesAdmin,
     'dashboard': renderDashboardAdmin
   };
-  return (routes[state.tab] || renderDispos)(view).then(() => appliquerCible(view)).catch(err => {
+  const ecran = [state.agent.id, state.tab, state.planningVue || ''].join('|');
+  const versUneCible = !!state.highlight;   // la page défile alors vers la ligne visée
+  const finir = ecran === ecranAffiche ? garderPosition(view) : null;
+  if (!finir) view.innerHTML = '<div class="empty">Chargement…</div>';
+  ecranAffiche = ecran;
+  return (routes[state.tab] || renderDispos)(view).then(() => {
+    if (finir) finir(!versUneCible);
+    appliquerCible(view);
+  }).catch(err => {
     console.error(err);
+    if (finir) finir(false);
     view.innerHTML = '<div class="card"><div class="empty">Erreur de chargement. Rechargez la page.</div></div>';
   });
 }
